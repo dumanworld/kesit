@@ -564,6 +564,7 @@ fn set_titlebar(window: tauri::WebviewWindow, dark: bool, caption: u32, text: u3
     #[cfg(windows)]
     {
         const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
         const DWMWA_CAPTION_COLOR: u32 = 35;
         const DWMWA_TEXT_COLOR: u32 = 36;
         const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
@@ -576,6 +577,10 @@ fn set_titlebar(window: tauri::WebviewWindow, dark: bool, caption: u32, text: u3
         let (caption, text) = if on { (DWMWA_COLOR_DEFAULT, DWMWA_COLOR_DEFAULT) } else { (caption, text) };
         unsafe {
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_flag as *const i32 as *const _, 4);
+            if build >= 22000 {
+                let round: i32 = 2; // DWMWCP_ROUND
+                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const i32 as *const _, 4);
+            }
             if supported {
                 let kind: i32 = if on { 3 } else { 1 }; // 3 = Acrylic (DWMSBT_TRANSIENTWINDOW), 1 = yok
                 DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const i32 as *const _, 4);

@@ -8,6 +8,25 @@
 <body>
 <div class="app" id="app" data-state="empty">
 
+  <div class="titlebar" id="titlebar" data-tauri-drag-region>
+    <div class="tb-brand">
+      <svg class="tb-icon" viewBox="0 0 256 256" aria-hidden="true"><defs><linearGradient id="tbIco" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5fb2f5"/><stop offset="1" stop-color="#0063c4"/></linearGradient></defs><rect x="20" y="20" width="216" height="216" rx="52" fill="url(#tbIco)"/><path d="M68 104V84a16 16 0 0 1 16-16h20M152 68h20a16 16 0 0 1 16 16v20M188 152v20a16 16 0 0 1-16 16h-20M104 188H84a16 16 0 0 1-16-16v-20" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round"/><polygon points="115,106 115,150 153,128" fill="#fff" stroke="#fff" stroke-width="12" stroke-linejoin="round"/></svg>
+      <span class="tb-title" id="tbTitle">Kesit</span>
+    </div>
+    <div class="tb-controls">
+      <button id="btnWinMin" class="tb-btn" type="button" tabindex="-1" aria-label="Simge durumuna küçült" title="Simge durumuna küçült">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor" stroke-width="1"/></svg>
+      </button>
+      <button id="btnWinMax" class="tb-btn" type="button" tabindex="-1" aria-label="Ekranı kapla" title="Ekranı kapla">
+        <svg class="i-max" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+        <svg class="i-restore" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.5 2.5V0.5h7v7h-2M0.5 2.5h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+      </button>
+      <button id="btnWinClose" class="tb-btn close" type="button" tabindex="-1" aria-label="Kapat" title="Kapat">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M0.5 0.5l9 9M9.5 0.5l-9 9" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+    </div>
+  </div>
+
   <header class="framebar" id="framebar">
     <div class="fb-left">
       <div class="appmenu-wrap">

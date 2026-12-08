@@ -345,12 +345,33 @@
   }
   settingsReady.then(() => { if (settings.zoom && settings.zoom !== 1) applyZoom(settings.zoom, false); });
 
-  // ---- Pencere başlığı: document.title değişince pencereye yansıt ----
-  const syncTitle = () => appWindow.setTitle(document.title || 'Kesit').catch(() => {});
+  // ---- Pencere başlığı ve özel başlık çubuğu ----
+  const syncTitle = () => {
+    const title = document.title || 'Kesit';
+    const tb = document.getElementById('tbTitle');
+    if (tb) tb.textContent = title;
+    appWindow.setTitle(title).catch(() => {});
+  };
   document.addEventListener('DOMContentLoaded', () => {
     const t = document.querySelector('title');
     if (t) new MutationObserver(syncTitle).observe(t, { childList: true, characterData: true, subtree: true });
     syncTitle();
+    const bMin = document.getElementById('btnWinMin');
+    const bMax = document.getElementById('btnWinMax');
+    const bClose = document.getElementById('btnWinClose');
+    if (bMin) bMin.addEventListener('click', () => appWindow.minimize().catch(() => {}));
+    if (bMax) bMax.addEventListener('click', () => appWindow.toggleMaximize().catch(() => {}));
+    if (bClose) bClose.addEventListener('click', () => appWindow.close().catch(() => {}));
+    const syncMax = () => appWindow.isMaximized().then((m) => {
+      if (!bMax) return;
+      bMax.classList.toggle('maximized', m);
+      bMax.title = m ? 'Önceki boyut' : 'Ekranı kapla';
+      bMax.setAttribute('aria-label', bMax.title);
+    }).catch(() => {});
+    syncMax();
+    appWindow.onResized(syncMax).catch(() => {});
+    window.addEventListener('blur', () => document.documentElement.classList.add('unfocused'));
+    window.addEventListener('focus', () => document.documentElement.classList.remove('unfocused'));
   });
 
   // ---- Sürükle bırak (dosya yolu yalnızca yerel olaydan gelir) ----

@@ -109,8 +109,33 @@ kbd {
   font: 400 11px/14px var(--font); color: var(--text-2); text-align: center;
 }
 
-/* ---------- Düzen: araç çubuğu / sahne / alt şerit ---------- */
-.app { height: 100vh; display: grid; grid-template-rows: 52px minmax(0, 1fr) auto; }
+/* ---------- Düzen: başlık çubuğu / araç çubuğu / sahne / alt şerit ---------- */
+.app { height: 100vh; display: grid; grid-template-rows: 32px 52px minmax(0, 1fr) auto; }
+
+.titlebar {
+  height: 32px; display: flex; align-items: center; justify-content: space-between;
+  padding-left: 12px; background: transparent; user-select: none;
+}
+.tb-brand {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  pointer-events: none; transition: opacity 120ms ease-out;
+}
+:root.unfocused .tb-brand { opacity: .6; }
+.tb-icon { width: 16px; height: 16px; flex: none; }
+.tb-title { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-controls { display: flex; height: 32px; flex: none; }
+.tb-btn {
+  width: 46px; height: 32px; padding: 0; border: 0; background: transparent; color: var(--text);
+  display: grid; place-items: center; transition: background-color 80ms ease-out, color 80ms ease-out;
+}
+.tb-btn:hover { background: var(--hover); }
+.tb-btn:active { background: var(--pressed); }
+.tb-btn.close:hover { background: #c42b1c; color: #ffffff; }
+.tb-btn.close:active { background: #b02518; color: #ffffff; }
+.tb-btn svg { width: 10px; height: 10px; }
+#btnWinMax .i-restore { display: none; }
+#btnWinMax.maximized .i-max { display: none; }
+#btnWinMax.maximized .i-restore { display: block; }
 
 /* ---------- Kontroller ---------- */
 .btn {
@@ -1130,13 +1155,13 @@ body.dragging .drop-hint { display: flex; }
    temanın kendi zemin renginden (--bg) yarı saydam bir tül bulunur; açık temada ferah, koyu temada
    gerçekten koyu kalır. Menüler ve iletişim kutuları opak kalır. */
 :root.mica {
-  --glass-bg: color-mix(in srgb, var(--bg) 52%, transparent);
+  --glass-bg: color-mix(in srgb, var(--bg) 68%, transparent);
   --stage-glass: rgba(0, 0, 0, .04);
   --well: var(--stage-glass);
-  --btn-bg: rgba(255, 255, 255, .62); --btn-bg-hover: rgba(255, 255, 255, .78); --btn-bg-press: rgba(255, 255, 255, .45);
+  --btn-bg: rgba(255, 255, 255, .68); --btn-bg-hover: rgba(255, 255, 255, .82); --btn-bg-press: rgba(255, 255, 255, .5);
 }
 :root.mica[data-theme="dark"] {
-  --glass-bg: color-mix(in srgb, var(--bg) 58%, transparent);
+  --glass-bg: color-mix(in srgb, var(--bg) 74%, transparent);
   --stage-glass: rgba(0, 0, 0, .28);
   --btn-bg: rgba(255, 255, 255, .07); --btn-bg-hover: rgba(255, 255, 255, .11); --btn-bg-press: rgba(255, 255, 255, .04);
 }
