@@ -1835,6 +1835,10 @@
       // Kaydedilen (ya da değişmeyen) dosyayı yeniden aç.
       await openFile(file);
       if (r.ok) {
+        // Aynı ayarla bir daha kaydetmek videoyu yeniden sıkıştırır (her seferinde yarıya iner): sıfırla
+        state.shrink = 0;
+        state.compress = 'high';
+        renderAll();
         toast('Kaydedildi', 'ok', [
           { label: 'Geri al', primary: true, fn: () => undoSave(file) },
           { label: 'Klasörde göster', fn: () => api.showInFolder(file) }
@@ -1880,8 +1884,11 @@
 
   // Bildirim kapanınca yedek Geri Dönüşüm Kutusu'na gider; artık geri alınamaz.
   async function commitSave(reason) {
+    // Bildirimi başka bir bildirim kapattıysa yedeğe dokunma: yeni bir üstüne kaydetme olabilir (onun yedeğini
+    // çöpe atardı). Bekleyen yedeği bir sonraki üstüne kaydetme ya da kapanış Geri Dönüşüm Kutusu'na gönderir.
+    if (reason === 'replaced') return;
     const r = await api.commitSave();
-    if (r && r.backupKept && reason !== 'replaced') {
+    if (r && r.backupKept) {
       toast(`Eski hali Geri Dönüşüm Kutusu'na gönderilemedi, şurada duruyor: ${r.backupKept.split(/[\\/]/).pop()}`, 'ok', [
         { label: 'Klasörde göster', fn: () => api.showInFolder(r.backupKept) }
       ]);
