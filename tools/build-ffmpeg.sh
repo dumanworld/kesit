@@ -18,6 +18,7 @@ JOBS="$(nproc)"
 FFMPEG_TAG=n6.1.2
 X264_COMMIT=c24e06c
 ZIMG_COMMIT=9806db4
+NVHEADERS_TAG=n12.1.14.0
 
 mkdir -p "$WORK" "$PREFIX"
 cd "$WORK"
@@ -39,17 +40,23 @@ if [ ! -f "$PREFIX/lib/libzimg.a" ]; then
     make -j"$JOBS" && make install)
 fi
 
+# --- NVIDIA kodlayıcı başlıkları (NVENC; sürücü çalışırken yüklenir, kart yoksa Kesit x264'e döner) ---
+if [ ! -f "$PREFIX/include/ffnvcodec/nvEncodeAPI.h" ]; then
+  [ -d nv-codec-headers ] || git clone --depth 1 --branch "$NVHEADERS_TAG" https://github.com/FFmpeg/nv-codec-headers.git
+  (cd nv-codec-headers && make install PREFIX="$PREFIX")
+fi
+
 # --disable-autodetect çoklu iş parçacığını da kapatır; --enable-w32threads onu geri açar (yoksa çözme ve filtreler tek çekirdekte çalışır).
 # --- FFmpeg: yalnızca Kesit'in kullandığı bileşenler ---
 [ -d ffmpeg ] || git clone --depth 1 --branch "$FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git ffmpeg
 cd ffmpeg
 ./configure --prefix="$PREFIX" --arch=x86_64 --target-os=mingw32 --cross-prefix=$HOST- \
   --pkg-config=pkg-config --pkg-config-flags=--static \
-  --enable-gpl --enable-libx264 --enable-libzimg --enable-zlib \
+  --enable-gpl --enable-libx264 --enable-libzimg --enable-zlib --enable-ffnvcodec --enable-nvenc \
   --disable-everything --disable-autodetect --enable-w32threads --disable-doc --disable-debug \
   --disable-ffprobe --disable-ffplay --enable-ffmpeg --disable-network \
   --enable-decoder=h264,hevc,prores,mpeg4,mpeg2video,mpeg1video,vp8,vp9,mjpeg,png,dnxhd,h263,vc1,wmv1,wmv2,wmv3,msmpeg4v3,flv,dvvideo,aac,aac_latm,mp3float,mp2float,mp3,mp2,ac3,eac3,opus,vorbis,flac,alac,wmav1,wmav2,dca,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_u8,pcm_alaw,pcm_mulaw \
-  --enable-encoder=libx264,aac,png,mjpeg \
+  --enable-encoder=libx264,h264_nvenc,aac,png,mjpeg \
   --enable-demuxer=mov,matroska,avi,mpegts,mpegps,mpegvideo,flv,asf,mp3,wav,concat,h264,hevc,image2,png_pipe \
   --enable-muxer=mp4,mov,ipod,tgp,matroska,webm,avi,mpegts,flv,asf,mpeg1system,mpeg2vob,image2,image2pipe,null \
   --enable-parser=h264,hevc,aac,aac_latm,mpegaudio,ac3,vp8,vp9,mpeg4video,mpegvideo,opus,vorbis,flac,mjpeg,png,dca,vc1,dvd_nav \

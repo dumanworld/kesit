@@ -147,6 +147,8 @@
   let exportJob = 0;
   let exportCanceled = false;
 
+  // NVIDIA ekran kartıyla kodlama: null = henüz denenmedi, true = çalışıyor, false = yok (işlemci kullanılır)
+  let nvencOk = null;
   async function exportVideo(opts) {
     const overwrite = !!opts.overwrite;
     if (overwrite) {
@@ -165,14 +167,14 @@
     let plan;
     try {
       if (opts.overlay) opts = { ...opts, overlay: await writeOverlay(opts.overlay, tmpDir) };
-      plan = C.buildExportPlan({ ...opts, tmpDir });
+      plan = C.buildExportPlan({ ...opts, tmpDir, encoder: nvencOk === false ? 'x264' : 'nvenc' });
     } catch (e) {
       invoke('fs_remove_dir', { path: tmpDir }).catch(() => {});
       return { ok: false, error: errObj(e).message };
     }
-    const total = plan.steps.reduce((s, x) => s + x.duration, 0) || 1;
-    let done = 0;
-    try {
+    const runPlan = async () => {
+      const total = plan.steps.reduce((s, x) => s + x.duration, 0) || 1;
+      let done = 0;
       for (const step of plan.steps) {
         if (exportCanceled) throw Object.assign(new Error('İptal edildi'), { killed: true });
         if (step.writeFile) await invoke('fs_write_text', { path: step.writeFile.path, text: step.writeFile.content });
@@ -183,6 +185,20 @@
           onJob: (j) => { exportJob = j; }
         });
         done += step.duration;
+      }
+    };
+    try {
+      const usesNvenc = plan.steps.some((st) => st.args.includes('h264_nvenc'));
+      try {
+        await runPlan();
+        if (usesNvenc) nvencOk = true;
+      } catch (e) {
+        // NVIDIA kartı ya da sürücüsü yoksa aynı kaydı işlemciyle (x264) baştan yap ve bu oturumda bir daha deneme.
+        if (!usesNvenc || exportCanceled || (e && e.killed) || !C.nvencFailed(e && e.stderr)) throw e;
+        if (!nvencOk) nvencOk = false; // daha önce çalıştıysa yalnız bu kayıt için (ör. kartın kabul etmediği boyut) işlemciye geç
+        await remove(opts.output);
+        plan = C.buildExportPlan({ ...opts, tmpDir, encoder: 'x264' });
+        await runPlan();
       }
       emit('export-progress', { p: 1, label: 'Bitti' });
       if (overwrite) {

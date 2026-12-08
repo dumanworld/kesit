@@ -111,6 +111,13 @@ async function t(name, fn) {
     const l = F.buildExportPlan({ input: L, output: o('q.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'low', tmpDir: OUT });
     assert.strictEqual(l.steps[0].args[l.steps[0].args.indexOf('-crf') + 1], '28');
   });
+  await t('ekran kartı (NVENC) seçilince h264_nvenc ve cq kullanılır; hata metni tanınır', () => {
+    const n = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', tmpDir: OUT });
+    const a = n.steps[0].args;
+    assert(a.includes('h264_nvenc')); assert.strictEqual(a[a.indexOf('-cq') + 1], '30'); assert(!a.includes('-crf'));
+    assert(F.nvencFailed('[h264_nvenc @ 0x1] Cannot load nvcuda.dll'));
+    assert(!F.nvencFailed('No such file or directory'));
+  });
   await run('hassas: 720p + düşük kalite', { input: L, output: o('k.mp4'), info: land, start: 1, end: 4, mode: 'keep', quality: 'precise', resize: 720, compress: 'low' }, { dur: 3, w: 1280, h: 720, audio: true });
   await run('HEVC kaynak: hassas tut', { input: path.join(M, 'hevc.mp4'), output: o('f.mp4'), info: hevc, start: 1, end: 3, mode: 'keep', quality: 'precise' }, { dur: 2, codec: 'h264' });
   await run('ProRes + Türkçe/tırnaklı ad: hassas', { input: tr, output: o("çıktı 'özel' #1.mp4"), info: prores, start: 0.5, end: 2.5, mode: 'keep', quality: 'precise' }, { dur: 2, w: 640 });

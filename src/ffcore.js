@@ -74,10 +74,14 @@
   const MOV_LIKE = new Set(['.mp4', '.mov', '.m4v', '.3gp']);
 
   // Kalite (sıkıştırma): yüksek = görünür kayıp yok; orta ve düşük dosyayı belirgin küçültür.
-  const COMPRESS = { high: { crf: 18, ab: '192k' }, medium: { crf: 23, ab: '160k' }, low: { crf: 28, ab: '128k' } };
-  function encodeArgs(withAudio, hdr, compress) {
+  // cq: NVIDIA kodlayıcıda (NVENC) aynı görüntü kalitesini ve dosya boyutunu veren karşılık (RTX 5070'te SSIM ile ölçüldü).
+  const COMPRESS = { high: { crf: 18, cq: 25, ab: '192k' }, medium: { crf: 23, cq: 30, ab: '160k' }, low: { crf: 28, cq: 35, ab: '128k' } };
+  // encoder: 'x264' (işlemci, her yerde çalışır) | 'nvenc' (NVIDIA ekran kartı, yaklaşık 2,5 kat hızlı)
+  function encodeArgs(withAudio, hdr, compress, encoder) {
     const c = COMPRESS[compress] || COMPRESS.high;
-    const a = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(c.crf), '-pix_fmt', 'yuv420p'];
+    const a = encoder === 'nvenc'
+      ? ['-c:v', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', String(c.cq), '-b:v', '0', '-pix_fmt', 'yuv420p']
+      : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(c.crf), '-pix_fmt', 'yuv420p'];
     if (hdr) a.push('-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709');
     if (withAudio) a.push('-c:a', 'aac', '-b:a', c.ab); else a.push('-an');
     a.push('-movflags', '+faststart');
@@ -96,7 +100,7 @@
 
   // Dışa aktarma planı: sırayla çalıştırılacak ffmpeg adımları.
   // opts: { input, output, info, segments: [[a, b], …] | (start, end, mode: 'keep'|'remove'), quality: 'precise'|'fast',
-  //         crop: null|{x,y,w,h,ratio}, mute, resize: false|true|1080|720|480, compress: 'high'|'medium'|'low', tmpDir }
+  //         crop: null|{x,y,w,h,ratio}, mute, resize: false|true|1080|720|480, compress: 'high'|'medium'|'low', encoder: 'x264'|'nvenc', tmpDir }
   function buildExportPlan(opts) {
     const { input, output, info } = opts;
     const D = info.duration;
@@ -154,7 +158,7 @@
           args.push('-t', fmt(b - a), '-map', '0:v:0', ...mapA);
           if (vf) args.push('-vf', vf);
         }
-        args.push(...encodeArgs(withAudio, info.hdr, opts.compress), ...PROGRESS, output);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder), ...PROGRESS, output);
         steps.push({ args, duration: b - a, label: 'Kodlanıyor' });
       } else {
         // Her parça ayrı bir giriş olarak açılır ve concat ile birleştirilir (2 ya da daha çok parça).
@@ -175,7 +179,7 @@
         fc += opts.overlay ? overlayGraph('[vc]', `[${n}:v]`, opts) : `[vc]${vf || 'null'}[v]`;
         args.push('-filter_complex', fc, '-map', '[v]');
         if (withAudio) args.push('-map', '[a]');
-        args.push(...encodeArgs(withAudio, info.hdr, opts.compress), ...PROGRESS, output);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder), ...PROGRESS, output);
         steps.push({ args, duration: outDuration, label: 'Kodlanıyor' });
       }
     } else {
@@ -277,8 +281,11 @@
   }
 
 
+  // Ekran kartı kodlayıcısı açılamadı mı (sürücü yok, kart desteklemiyor…)? O zaman işlemciyle yeniden denenir.
+  const nvencFailed = (stderr) => /nvenc|nvcuda|cuda|OpenEncodeSession|No capable devices|Error (while )?opening encoder|Could not open encoder/i.test(stderr || '');
+
   return {
-    parseProbe, buildExportPlan, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
+    nvencFailed, parseProbe, buildExportPlan, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
     probeError: (stderr) => /No such file|Invalid data found|could not find codec|Permission denied/i.test(stderr) && !/Duration:/.test(stderr)
   };
 });
