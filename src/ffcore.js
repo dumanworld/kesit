@@ -79,8 +79,9 @@
 
   // Kalite (sıkıştırma): yüksek = görünür kayıp yok; orta ve düşük dosyayı belirgin küçültür.
   // cq: NVIDIA kodlayıcıda (NVENC) aynı görüntü kalitesini ve dosya boyutunu veren karşılık (RTX 5070'te SSIM ile ölçüldü).
-  // hq: HEVC 10 bit için cq (Orta 34 ≈ VMAF 94, Düşük 37 ≈ VMAF 90)
-  const COMPRESS = { high: { crf: 18, cq: 25, ab: '192k' }, medium: { crf: 23, cq: 30, hq: 34, ab: '160k' }, low: { crf: 28, cq: 35, hq: 37, ab: '96k' } };
+  // hq: HEVC 10 bit için cq. Orijinal boyutta Orta 36 ≈ VMAF 91,6, Düşük 39 ≈ VMAF 86 (34/37'ye göre ~%20 küçük).
+  // hqs: küçültmede (720p vb.) 34/37: orada görüntü zaten yumuşuyor, 37 ile Düşük VMAF 86,6.
+  const COMPRESS = { high: { crf: 18, cq: 25, ab: '192k' }, medium: { crf: 23, cq: 30, hq: 36, hqs: 34, ab: '160k' }, low: { crf: 28, cq: 35, hq: 39, hqs: 37, ab: '96k' } };
   // encoder: 'x264' (işlemci, her yerde çalışır) | 'nvenc' (NVIDIA ekran kartı, ölçümde yaklaşık 1,5 kat hızlı)
   // scaled: küçültme varsa p4 (p1 orada hızlandırmıyor, dosyayı büyütüyor); orijinal boyutta p1 (ölçümde 20x → 34x, boyut ve kalite aynı).
   // Orta ve Düşük, NVIDIA kartta 10 bit H.265 (HEVC) p1 ile kodlanır. Kaan'ın bilgisayarında VMAF ile ölçüldü (54 dk video,
@@ -89,10 +90,10 @@
   const HEVC_OUT = new Set(['.mp4', '.mov', '.mkv']);
   const useHevc = (compress, encoder, output) => encoder === 'nvenc' && !!compress && compress !== 'high' &&
     HEVC_OUT.has(path.extname(output || '.mp4').toLowerCase());
-  function encodeArgs(withAudio, hdr, compress, encoder, scaled, output) {
+  function encodeArgs(withAudio, hdr, compress, encoder, scaled, output, small = scaled) {
     const c = COMPRESS[compress] || COMPRESS.high;
     const a = useHevc(compress, encoder, output)
-      ? ['-c:v', 'hevc_nvenc', '-tag:v', 'hvc1', '-preset', 'p1', '-rc', 'vbr', '-cq', String(c.hq), '-b:v', '0', '-pix_fmt', 'p010le']
+      ? ['-c:v', 'hevc_nvenc', '-tag:v', 'hvc1', '-preset', 'p1', '-rc', 'vbr', '-cq', String(small ? c.hqs : c.hq), '-b:v', '0', '-pix_fmt', 'p010le']
       : encoder === 'nvenc'
         ? ['-c:v', 'h264_nvenc', '-preset', scaled ? 'p4' : 'p1', '-rc', 'vbr', '-cq', String(c.cq), '-b:v', '0', '-pix_fmt', 'yuv420p']
         : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(c.crf), '-pix_fmt', 'yuv420p'];
@@ -299,7 +300,7 @@
       const chain = download ? `${scale},hwdownload,format=${pf}${rot},setsar=1` : `${scale},setsar=1`;
       // -display_rotation 0: döndürme etiketi çıktıya taşınmasın (görüntüyü biz çeviriyoruz, oynatıcı ikinci kez çevirmesin)
       const hwIn = ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', ...(info.rotation ? ['-display_rotation', '0'] : []), '-noautorotate'];
-      const enc = encodeArgs(withAudio, false, opts.compress, 'nvenc', false, output) /* p1: kart yolunda p4 darboğaz (41x), p1 73x */
+      const enc = encodeArgs(withAudio, false, opts.compress, 'nvenc', false, output, true) /* p1: kart yolunda p4 darboğaz (41x), p1 73x */
         // H.264'te p1 + kartta küçültme aynı cq'da dosyayı ~%16 büyütüyor; cq bir artırılınca fark %3'e iniyor. HEVC'de gerekmez.
         .map((x, i, A) => (A[i - 1] === '-cq' && !hevc ? String(+x + 1) : x)).filter((x, i, A) => download || (x !== '-pix_fmt' && A[i - 1] !== '-pix_fmt'));
       const args = ['-y', '-hide_banner'];

@@ -114,7 +114,7 @@ async function t(name, fn) {
   await t('ekran kartı (NVENC) seçilince h264_nvenc ve cq kullanılır; hata metni tanınır', () => {
     const n = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', tmpDir: OUT });
     const a = n.steps[0].args;
-    assert(a.includes('hevc_nvenc') && a.includes('hvc1')); assert.strictEqual(a[a.indexOf('-cq') + 1], '34'); assert(!a.includes('-crf')); assert.strictEqual(a[a.indexOf('-pix_fmt') + 1], 'p010le');
+    assert(a.includes('hevc_nvenc') && a.includes('hvc1')); assert.strictEqual(a[a.indexOf('-cq') + 1], '36'); assert(!a.includes('-crf')); assert.strictEqual(a[a.indexOf('-pix_fmt') + 1], 'p010le');
     assert(F.buildExportPlan({ input: L, output: o('n.m4v'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', tmpDir: OUT }).steps[0].args.includes('h264_nvenc'), 'm4v H.264 kalır');
     assert(F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', crop: { x: 0, y: 0, w: 0.5, h: 1, ratio: null }, encoder: 'nvenc', tmpDir: OUT }).steps[0].args.includes('h264_nvenc'), 'Yüksek kalite H.264 kalır');
     assert.strictEqual(a[a.indexOf('-preset') + 1], 'p1'); assert(!a.includes('-hwaccel')); // 1080p H.264: işlemcide çözmek daha hızlı
@@ -132,6 +132,10 @@ async function t(name, fn) {
     assert(g2.includes('scale_cuda=1280:720') && g2.includes('hwdownload') && g2.includes('transpose=') && g2.includes('-noautorotate'));
     assert(g2.includes('-display_rotation 0 -noautorotate'), 'döndürme etiketi çıktıda kalmamalı');
     assert(!ga.includes('-display_rotation')); assert.strictEqual(ga[ga.indexOf('-cq') + 1], '26');
+    // HEVC: orijinal boyutta cq 36/39, küçültmede 34/37 (kart yolu da normal yol da)
+    const cqOf = (x) => { const r = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', encoder: 'nvenc', tmpDir: OUT, ...x }).steps[0].args; return r[r.indexOf('-cq') + 1]; };
+    assert.strictEqual(cqOf({ compress: 'low' }), '39'); assert.strictEqual(cqOf({ compress: 'medium', resize: 720 }), '34');
+    assert.strictEqual(cqOf({ compress: 'low', resize: 720 }), '37'); assert.strictEqual(cqOf({ compress: 'medium', resize: 720, noGpuScale: true }), '34');
     assert.notStrictEqual(F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', resize: 720, encoder: 'nvenc', noGpuScale: true, tmpDir: OUT }).quality, 'gpu');
     assert.notStrictEqual(F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', resize: 720, crop: { x: 0, y: 0, w: 0.5, h: 1, ratio: null }, encoder: 'nvenc', tmpDir: OUT }).quality, 'gpu');
     assert(F.nvencFailed('[h264_nvenc @ 0x1] Cannot load nvcuda.dll'));
