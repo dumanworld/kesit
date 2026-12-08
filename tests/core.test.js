@@ -141,6 +141,17 @@ async function t(name, fn) {
     const got = fs.statSync(out).size;
     assert(got < target * 1.2 && got > target * 0.5, `hedef ${target}, çıktı ${got}`);
   });
+  await t('akıllı kesim: düzenleme listesi olan dosyada kullanılmaz (görüntü sesten kayıyordu)', () => {
+    const el = o('editlist.mp4');
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', L, '-ss', '2.7', '-c', 'copy', el]);
+    const probeText = (() => { try { execFileSync('ffmpeg', ['-hide_banner', '-i', el], { stdio: 'pipe' }); } catch (e) { return e.stderr.toString(); } return ''; })();
+    const info = F.parseProbe(probeText);
+    const pk = F.markIdr(F.parsePackets(execFileSync('ffmpeg', F.packetArgs(el)).toString()), F.parsePackets(execFileSync('ffmpeg', F.idrArgs(el)).toString()));
+    const pl = F.buildExportPlan({ input: el, output: o('el-out.mp4'), info, segments: [[1, 5]], quality: 'precise', packets: pk, canRotate: true, tmpDir: OUT });
+    assert.notStrictEqual(pl.quality, 'smart');
+    const lp = F.markIdr(F.parsePackets(execFileSync('ffmpeg', F.packetArgs(L)).toString()), F.parsePackets(execFileSync('ffmpeg', F.idrArgs(L)).toString()));
+    assert.strictEqual(Math.abs(lp.p0 - (land.start || 0)) < 0.05, true, 'normal dosyada başlangıç örtüşür');
+  });
   await t('kalite aşamaları: ölçülen boyuta göre cq hedefe kayar, aralık dışına çıkmaz', () => {
     const LV = F.LEVELS.medium;
     assert.strictEqual(F.levelCq('medium', 100, 100), LV.start);

@@ -18,12 +18,14 @@
     const info = {
       duration: 0, width: 0, height: 0, codedWidth: 0, codedHeight: 0,
       rotation: 0, fps: 30, sar: 1, hdr: false, hasVideo: false, hasAudio: false,
-      videoCodec: '', videoProfile: '', pixFmt: '', audioCodec: '', format: ''
+      videoCodec: '', videoProfile: '', pixFmt: '', audioCodec: '', format: '', start: 0
     };
     const fm = text.match(/Input #0, ([^,\s]+)/);
     if (fm) info.format = fm[1];
     const d = text.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
     if (d) info.duration = (+d[1]) * 3600 + (+d[2]) * 60 + parseFloat(d[3]);
+    const st = text.match(/Duration:.*?start:\s*(-?\d+(?:\.\d+)?)/);
+    if (st) info.start = parseFloat(st[1]);
 
     const lines = text.split(/\r?\n/);
     let vIdx = -1;
@@ -354,7 +356,10 @@
     const steps = [];
     const tmpFiles = [];
 
-    if (quality === 'precise' && opts.packets && smartCutEligible(opts) && !openGop(opts.packets)) {
+    // Düzenleme listesi (edit list) olan dosyada (ör. başı kopyalanarak kesilmiş) paket zamanları görünen başlangıçla
+    // örtüşmez; kopyalanan gövde sesten kayıyordu (Kaan'ın bilgisayarında 2,73 sn). Böyle dosyada akıllı kesim yok.
+    const editList = opts.packets && Math.abs(opts.packets.p0 - (info.start || 0)) > 1.5 / (info.fps || 30);
+    if (quality === 'precise' && opts.packets && !editList && smartCutEligible(opts) && !openGop(opts.packets)) {
       const sc = smartCutSteps(opts, segments, withAudio);
       // Kodlanacak kısım toplamın yarısını aşıyorsa (anahtar kare seyrek ya da yok) akıllı kesim kazandırmaz:
       // tamamı ekran kartıyla kodlanmak üzere normal yola geçilir.
