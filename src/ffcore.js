@@ -108,7 +108,9 @@
   // Kalite yerine bit hızı verilir: hedef bayt / süre. Bit hızı o çözünürlük için çok düşükse
   // (piksel başına bit az: görüntü bloklanır) video kademeli küçültülür. Boyut ±%10 tutar;
   // tutmazsa bridge.shrinkVideo bit hızını düzeltip bir kez daha kodlar.
-  const SHORT_SIDES = [2160, 1440, 1080, 720, 540, 480, 360];
+  // En az 480p: daha küçüğe inmek, zaten sıkıştırılmış videoda bitleri korumaktan daha çok bozuyor
+  // (0,5 Mb/sn 720p videoda %25 küçültme: 360p VMAF 63, 720p 72).
+  const SHORT_SIDES = [2160, 1440, 1080, 720, 540, 480];
   function targetPlan(info, targetBytes, { encoder = 'nvenc', withAudio = info.hasAudio } = {}) {
     const D = info.duration || 1;
     const total = (targetBytes * 8) / D / 1000 * 0.97; // kbps; %3 kap payı
@@ -120,10 +122,11 @@
     const bpp = (side) => (vk * 1000) / (w * h * (side / short) ** 2 * fps);
     let resize = 0;
     if (bpp(short) < minBpp) {
-      resize = SHORT_SIDES.find((side) => side < short && bpp(side) >= minBpp) || 360;
+      resize = SHORT_SIDES.find((side) => side < short && bpp(side) >= minBpp) || 480;
       if (resize >= short) resize = 0;
     }
-    return { resize, target: { v: vk, a: ak } };
+    // lowQuality: en küçük boyutta bile bit az; görüntü bozulabilir (arayüz uyarır)
+    return { resize, target: { v: vk, a: ak }, lowQuality: bpp(resize || short) < minBpp };
   }
   function targetArgs(withAudio, hdr, encoder, output, t) {
     const rate = ['-b:v', `${t.v}k`, '-maxrate', `${Math.round(t.v * 1.5)}k`, '-bufsize', `${t.v * 2}k`];

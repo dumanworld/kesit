@@ -117,8 +117,10 @@ async function t(name, fn) {
     assert.strictEqual(big.resize, 0); assert.strictEqual(big.target.a, 128); assert(Math.abs(big.target.v - (8000 * 0.97 - 128)) < 2);
     const mid = F.targetPlan(info, 20 * 1e6, { encoder: 'nvenc' }); // ~1,5 Mb/sn → 1080p'de piksel başına bit az
     assert(mid.resize === 720 || mid.resize === 1080 || mid.resize === 540, String(mid.resize));
+    assert(!big.lowQuality);
     const tiny = F.targetPlan(info, 2 * 1e6, { encoder: 'nvenc' });
-    assert.strictEqual(tiny.resize, 360); assert.strictEqual(tiny.target.a, 64);
+    assert.strictEqual(tiny.resize, 480, 'en az 480p'); assert.strictEqual(tiny.target.a, 64); assert(tiny.lowQuality);
+    assert.strictEqual(F.targetPlan({ ...info, width: 640, height: 360 }, 1e6, { encoder: 'nvenc' }).resize, 0, '480p altı video büyütülmez');
     const cpu = F.targetPlan(info, 20 * 1e6, { encoder: 'x264' });
     assert(cpu.resize <= (mid.resize || 1080), 'işlemcide (H.264) daha erken küçülür');
     const a = F.buildExportPlan({ input: L, output: o('h.mp4'), info: land, segments: [[0, land.duration]], quality: 'precise', target: { v: 1500, a: 96 }, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;

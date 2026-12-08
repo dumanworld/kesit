@@ -25,8 +25,6 @@ const VIDEO_EXT: &[&str] = &[
 struct AppState {
     jobs: Mutex<HashMap<u32, Arc<Mutex<Child>>>>,
     killed: Mutex<HashSet<u32>>,
-    initial_file: Mutex<Option<String>>,
-    initial_shrink: Mutex<Option<u32>>,
     temp_root: PathBuf,
     temp_seq: AtomicU32,
     ffmpeg: PathBuf,
@@ -427,14 +425,17 @@ async fn clipboard_copy_file(path: String) -> Result<(), String> {
 
 // ---------------- Pencereler ----------------
 
-#[tauri::command]
-fn initial_file(state: State<'_, AppState>) -> Option<String> {
-    state.initial_file.lock().unwrap().take()
+#[derive(Serialize, Clone)]
+struct PendingFile {
+    path: String,
+    percent: Option<u32>,
 }
+static PENDING: Mutex<Vec<PendingFile>> = Mutex::new(Vec::new());
 
+/// Açılış ve sonradan gelen dosyalar (ikinci örnekten). Arayüz açılışta ve "pending-files" olayında çağırır.
 #[tauri::command]
-fn initial_shrink(state: State<'_, AppState>) -> Option<u32> {
-    state.initial_shrink.lock().unwrap().take()
+fn take_pending() -> Vec<PendingFile> {
+    std::mem::take(&mut *PENDING.lock().unwrap())
 }
 
 #[tauri::command]
@@ -797,7 +798,9 @@ pub fn run() {
     let tmp_root = std::env::temp_dir().join(format!("kesit-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp_root);
     let initial = file_from_args(&args);
-    let args_for_state = args.clone();
+    if let Some(f) = initial {
+        PENDING.lock().unwrap().push(PendingFile { path: f, percent: shrink_from_args(&args) });
+    }
     let temp_for_exit = tmp_root.clone();
     std::thread::spawn(clean_clipboard_root);
 
@@ -807,15 +810,11 @@ pub fn run() {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
             }
+            // Birden çok dosya aynı anda gelebilir (Gezgin'de çoklu seçim); arayüz henüz dinlemiyor olabilir.
+            // Kuyruğa yaz, arayüz hazır olunca ya da bu dürtmeyle take_pending ile alır.
             if let Some(f) = file_from_args(&argv) {
-                match shrink_from_args(&argv) {
-                    Some(p) => {
-                        let _ = app.emit("shrink-file", serde_json::json!({ "path": f, "percent": p }));
-                    }
-                    None => {
-                        let _ = app.emit("open-file", f);
-                    }
-                }
+                PENDING.lock().unwrap().push(PendingFile { path: f, percent: shrink_from_args(&argv) });
+                let _ = app.emit("pending-files", ());
             }
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -839,8 +838,6 @@ pub fn run() {
             app.manage(AppState {
                 jobs: Mutex::new(HashMap::new()),
                 killed: Mutex::new(HashSet::new()),
-                initial_file: Mutex::new(initial.clone()),
-                initial_shrink: Mutex::new(shrink_from_args(&args_for_state)),
                 temp_root: tmp_root.clone(),
                 temp_seq: AtomicU32::new(1),
                 ffmpeg,
@@ -852,7 +849,7 @@ pub fn run() {
             fs_exists, fs_stat, fs_write_base64, fs_write_text, fs_rename, fs_remove, fs_remove_dir, fs_mkdtemp, temp_root,
             trash_item, set_hidden, reveal, open_path, open_url,
             clipboard_target, clipboard_copy_file, classic_menu_get, classic_menu_set, restart_explorer,
-            initial_file, initial_shrink, pick_video, pick_image, pick_save, update_check, update_install,
+            take_pending, pick_video, pick_image, pick_save, update_check, update_install,
             get_settings, set_settings, set_zoom, set_titlebar, selftest_report
         ])
         .build(tauri::generate_context!())

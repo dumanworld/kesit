@@ -2091,14 +2091,20 @@
   ro.observe(el.track);
 
   api.onOpenFile((p) => requestOpen(p));
-  api.onShrinkFile(({ path, percent }) => queueShrink(path, percent));
   api.onOpenImage((p) => addImageFile(p));
   api.onBeforeClose(() => confirmLeave());
   api.onZoomChanged((z) => toast(`Yakınlaştırma %${Math.round(z * 100)}`, 'ok', [], 1600));
-  Promise.all([api.initialFile(), api.initialShrink()]).then(([p, pct]) => {
-    if (p && pct) queueShrink(p, pct);
-    else if (p) openFile(p);
-  });
+  // Gezgin'den gelen dosyalar (açılışta ve Kesit açıkken): Rust kuyruğundan alınır, hiçbiri kaybolmaz
+  let firstPending = true;
+  async function takePending() {
+    const list = (await api.takePending().catch(() => [])) || [];
+    const open = list.filter((x) => !x.percent).pop();
+    if (open) { if (firstPending) openFile(open.path); else requestOpen(open.path); }
+    firstPending = false;
+    for (const x of list) if (x.percent) queueShrink(x.path, x.percent);
+  }
+  api.onPendingFiles(() => takePending());
+  takePending();
 
   // ---------- Sağ tık: Kesit ile küçült (%25 / %50 / %75) ----------
   // Video açılır, hedef boyuta göre bit hızı ve gerekirse çözünürlük seçilir, sonuç yanına ad_kesit.mp4 olarak kaydedilir.
@@ -2142,7 +2148,7 @@
     restoreFocusAfterSave();
     if (r.ok) {
       const name = r.output.split(/[\\/]/).pop();
-      toast(`Kaydedildi: ${name} · ${fmtBytes(before)} → ${fmtBytes(r.size)}`, 'ok', [
+      toast(`Kaydedildi: ${name} · ${fmtBytes(before)} → ${fmtBytes(r.size)}${r.lowQuality ? ' · Video zaten çok sıkıştırılmıştı, görüntü bozulmuş olabilir' : ''}`, 'ok', [
         { label: 'Klasörde göster', fn: () => api.showInFolder(r.output) },
         { label: 'Aç', fn: () => api.openPath(r.output) }
       ], 15000);

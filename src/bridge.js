@@ -301,9 +301,10 @@
   async function shrinkVideo({ input, info, size, percent }) {
     const target = size * (1 - percent / 100);
     const output = await uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + '_kesit', '.mp4');
-    let want = target, r = null, got = 0;
+    let want = target, r = null, got = 0, lowQuality = false;
     for (let i = 0; i < 3; i++) {
       const tp = C.targetPlan(info, want, { encoder: nvencOk === false ? 'x264' : 'nvenc' });
+      lowQuality = tp.lowQuality;
       r = await exportVideo({ input, output, info, segments: [[0, info.duration]], quality: 'precise', resize: tp.resize, target: tp.target });
       if (!r.ok) return r;
       const st = await invoke('fs_stat', { path: output }).catch(() => null);
@@ -313,7 +314,7 @@
       emit('export-progress', { p: 0, label: 'Boyut tutmadı, yeniden kodlanıyor' });
       want *= (target / got) * 0.97;
     }
-    return { ...r, size: got, target };
+    return { ...r, size: got, target, lowQuality };
   }
 
   // ---- Yakınlaştırma ----
@@ -351,7 +352,7 @@
     emit(IMAGE_EXT.has(P.extname(p).toLowerCase()) ? 'open-image' : 'open-file', p);
   });
   T.event.listen('open-file', (e) => { if (e.payload) emit('open-file', e.payload); });
-  T.event.listen('shrink-file', (e) => { if (e.payload) emit('shrink-file', e.payload); });
+  T.event.listen('pending-files', () => emit('pending-files'));
 
   // ---- Kapanırken bekleyen yedeği Geri Dönüşüm Kutusu'na gönder ----
   let beforeClose = null; // arayüz: kaydedilmemiş değişiklikleri sorar, false dönerse kapanmaz
@@ -364,8 +365,7 @@
 
   window.kesit = {
     nativeDrop: true,
-    initialFile: () => invoke('initial_file'),
-    initialShrink: () => invoke('initial_shrink'),
+    takePending: () => invoke('take_pending'),
     openDialog: () => invoke('pick_video'),
 
     probe: async (file) => {
@@ -472,7 +472,7 @@
     pathForFile: () => '',
 
     onOpenFile: on('open-file'),
-    onShrinkFile: on('shrink-file'),
+    onPendingFiles: on('pending-files'),
     onOpenImage: on('open-image'),
     onBeforeClose: (fn) => { beforeClose = fn; },
     pickImage: () => invoke('pick_image'),
