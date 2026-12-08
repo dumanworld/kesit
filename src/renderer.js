@@ -704,7 +704,7 @@
     });
     document.querySelectorAll('#segQual button').forEach((btn) => btn.setAttribute('aria-checked', String(btn.dataset.v === state.compress)));
     const vf = G.videoFilter({ info: state.info, crop: state.crop, resize: state.resize });
-    const busy = reencodes() && sample.key !== sampleKey();
+    const busy = measuring();
     // Zaten çok sıkıştırılmış videoda yeniden kodlamak dosyayı büyütür: söyle
     const srcPart = state.fileSize * (outputDuration() / (state.duration || 1));
     const grows = !busy && compressed() && est > srcPart * 1.05;
@@ -727,9 +727,9 @@
     $('btnSaveVersion').disabled = $('btnOverwrite').disabled = dur < 0.05 || !edits;
     scheduleSample();
     const est = estimateSize();
-    const measuring = reencodes() && sample.key !== sampleKey();
+    const busy = measuring();
     const tooBig = est > CLIP_MAX;
-    $('sumBytes').textContent = measuring ? 'boyut hesaplanıyor…' : est ? `≈ ${fmtBytes(est)}` : '';
+    $('sumBytes').textContent = busy ? 'boyut hesaplanıyor…' : est ? `≈ ${fmtBytes(est)}` : '';
     $('btnCopy').disabled = dur < 0.05 || tooBig;
     $('btnCopy').title = tooBig
       ? `Panoya kopyalamak için çok büyük (≈ ${fmtBytes(est)}). Kısalt ya da küçült`
@@ -1697,26 +1697,31 @@
   // Tahmini boyut. Yeniden kodlanacaksa seçili ayarlarla videonun üç yerinden kısa örnekler kodlanıp ölçülür
   // (bridge.sampleBitrate); ölçüm gelene kadar kaynağın bit hızından kaba bir tahmin gösterilir.
   const CLIP_MAX = 500 * 1024 * 1024;
-  const sample = { key: null, bps: 0, timer: null, pending: false };
+  const sample = { key: null, base: null, bps: 0, timer: null, pending: false };
   const reencodes = () => effectiveQuality() === 'precise' && !!(state.crop || state.resize || compressed() || state.annos.length);
-  const sampleKey = () => JSON.stringify([state.file, state.crop, state.resize, state.compress, state.mute]);
+  // Üstüne kaydetmede çıktı kaynağın uzantısını alır (.m4v vb. H.264 kalır); diğerleri .mp4.
+  const sampleExt = () => (saveMode === 'overwrite' ? state.srcExt : '.mp4');
+  // Ayarlar değişince eski ölçüm geçersiz; yalnız kesim değişince eski ölçüm yeni ölçüm gelene kadar kullanılır.
+  const baseKey = () => JSON.stringify([state.file, state.crop, state.resize, state.compress, state.mute, sampleExt()]);
+  const sampleKey = () => JSON.stringify([baseKey(), state.segs]);
+  const measuring = () => reencodes() && sample.base !== baseKey();
   function scheduleSample() {
     if (!state.info || state.exporting || !reencodes() || sample.key === sampleKey()) return;
     clearTimeout(sample.timer);
     sample.pending = true;
     sample.timer = setTimeout(async () => {
-      const key = sampleKey();
-      const r = await api.sampleBitrate({ input: state.file, info: state.info, segments: state.segs.map((x) => x.slice()), crop: state.crop, resize: state.resize, compress: state.compress, mute: state.mute });
+      const key = sampleKey(), base = baseKey();
+      const r = await api.sampleBitrate({ input: state.file, info: state.info, segments: state.segs.map((x) => x.slice()), crop: state.crop, resize: state.resize, compress: state.compress, mute: state.mute, ext: sampleExt() });
       if (key !== sampleKey()) return; // ayar bu arada değişti; yeni ölçüm sırada
       sample.pending = false;
-      if (r && r.ok) { sample.key = key; sample.bps = r.bps; }
-      else sample.key = key; // ölçülemedi: kaba tahminde kal
+      sample.key = key; sample.base = base;
+      sample.bps = r && r.ok ? r.bps : 0; // ölçülemedi: kaba tahminde kal
       renderSummary();
     }, 450);
   }
   function estimateSize() {
     if (!state.info || !state.fileSize || !state.duration) return 0;
-    if (reencodes() && sample.key === sampleKey() && sample.bps) return sample.bps * outputDuration();
+    if (reencodes() && !measuring() && sample.bps) return sample.bps * outputDuration();
     let est = state.fileSize * (outputDuration() / state.duration);
     if (effectiveQuality() === 'precise' && (state.crop || state.resize)) {
       const vf = G.videoFilter({ info: state.info, crop: state.crop, resize: state.resize });

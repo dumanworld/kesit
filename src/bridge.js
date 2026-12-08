@@ -269,7 +269,7 @@
     });
     const secs = segs.reduce((s, [a, b]) => s + (b - a), 0);
     const dir = await mkdtemp('olcum-');
-    const out = P.join(dir, 'ornek.mp4');
+    const out = P.join(dir, 'ornek' + (/^\.[a-z0-9]+$/i.test(o.ext || '') ? o.ext : '.mp4'));
     try {
       const attempt = async (noGpuScale) => {
         const plan = C.buildExportPlan({ input: o.input, output: out, info: o.info, segments: segs, quality: 'precise',
