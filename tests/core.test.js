@@ -115,6 +115,11 @@ async function t(name, fn) {
     const n = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', tmpDir: OUT });
     const a = n.steps[0].args;
     assert(a.includes('h264_nvenc')); assert.strictEqual(a[a.indexOf('-cq') + 1], '30'); assert(!a.includes('-crf'));
+    assert.strictEqual(a[a.indexOf('-preset') + 1], 'p1'); assert.strictEqual(a[a.indexOf('-hwaccel') + 1], 'cuda');
+    const k = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2], [3, 4]], quality: 'precise', resize: 720, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
+    assert.strictEqual(k[k.indexOf('-preset') + 1], 'p4'); assert.strictEqual(k.filter((x) => x === '-hwaccel').length, 2);
+    const x = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', resize: 720, tmpDir: OUT }).steps[0].args;
+    assert(!x.includes('-hwaccel'));
     assert(F.nvencFailed('[h264_nvenc @ 0x1] Cannot load nvcuda.dll'));
     assert(!F.nvencFailed('No such file or directory'));
   });

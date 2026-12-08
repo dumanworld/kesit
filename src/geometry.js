@@ -56,7 +56,7 @@
       }
     }
     if (tw) {
-      filters.push(`scale=${tw}:${th}:flags=lanczos`, 'setsar=1');
+      filters.push(`scale=${tw}:${th}:flags=bicubic`, 'setsar=1'); // bicubic: lanczos kadar net (SSIM aynı), daha hızlı
       outW = tw; outH = th;
     }
     return { vf: filters.join(','), outW, outH };
