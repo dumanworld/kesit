@@ -664,7 +664,8 @@ fn menu_key(ext: &str) -> String {
 }
 
 #[cfg(windows)]
-const SHRINK_STEPS: [u32; 3] = [25, 50, 75];
+/// Kaydetme panelindeki kalite aşamalarıyla aynı: (yaklaşık küçülme yüzdesi, menü yazısı)
+const SHRINK_STEPS: [(u32, &str); 4] = [(20, "Yüksek kalite (≈%20 küçük)"), (40, "Orta kalite (≈%40 küçük)"), (60, "Düşük kalite (≈%60 küçük)"), (80, "Çok düşük kalite (≈%80 küçük)")];
 
 #[cfg(windows)]
 fn shrink_key(ext: &str) -> String {
@@ -812,8 +813,8 @@ fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
         // "Kesit ile küçült" alt menüsü: dosyayı hedef boyuta küçültüp yanına kaydeder
         let sub = shrink_key(ext);
         txt += &format!("[{sub}]\r\n\"MUIVerb\"=\"Kesit ile küçült\"\r\n\"Icon\"=\"{}\"\r\n\"SubCommands\"=\"\"\r\n\r\n", esc(&icon_val));
-        for (i, p) in SHRINK_STEPS.iter().enumerate() {
-            txt += &format!("[{sub}\\shell\\{i}]\r\n\"MUIVerb\"=\"%{p} küçült\"\r\n\r\n");
+        for (i, (p, label)) in SHRINK_STEPS.iter().enumerate() {
+            txt += &format!("[{sub}\\shell\\{i}]\r\n\"MUIVerb\"=\"{label}\"\r\n\r\n");
             txt += &format!("[{sub}\\shell\\{i}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" --kucult={p} \"%1\"")));
         }
     }
