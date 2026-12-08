@@ -111,22 +111,6 @@ async function t(name, fn) {
     const l = F.buildExportPlan({ input: L, output: o('q.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'low', tmpDir: OUT });
     assert.strictEqual(l.steps[0].args[l.steps[0].args.indexOf('-crf') + 1], '28');
   });
-  await t('bit hızı tavanı: kaynağın bit hızı okunur, çıktı onu geçmez (küçültmede piksel oranıyla iner)', async () => {
-    assert(land.videoKbps > 0, 'video bit hızı okunmalı');
-    const kb = land.videoKbps;
-    const cap = (x) => { const a = F.buildExportPlan({ input: L, output: o('c.mp4'), info: land, segments: [[0, 2]], quality: 'precise', tmpDir: OUT, ...x }).steps[0].args; return parseInt(a[a.indexOf('-maxrate') + 1], 10); };
-    assert.strictEqual(cap({ compress: 'high', crop: { x: 0, y: 0, w: 1, h: 1, ratio: null } }), Math.max(300, kb));
-    assert.strictEqual(cap({ compress: 'medium', encoder: 'nvenc' }), Math.max(300, Math.round(kb * 0.7)));
-    assert(cap({ compress: 'medium', resize: 720 }) < Math.round(kb * 0.7), '720p tavanı daha düşük');
-    // iyi sıkıştırılmış kaynakta Yüksek orijinalden büyük çıkmamalı
-    const lowSrc = o('az-bitli.mp4');
-    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', L, '-t', '6', '-c:v', 'libx264', '-preset', 'slow', '-crf', '30', '-an', lowSrc]);
-    const li = await F.probe(FF, lowSrc);
-    const out = o('az-bitli-yuksek.mp4');
-    const pl = F.buildExportPlan({ input: lowSrc, output: out, info: li, segments: [[0, li.duration]], quality: 'precise', compress: 'high', crop: { x: 0, y: 0, w: 1, h: 0.999, ratio: null }, tmpDir: OUT });
-    for (const st of pl.steps) execFileSync(FF, st.args, { stdio: 'ignore' });
-    assert(fs.statSync(out).size < fs.statSync(lowSrc).size * 1.15, `Yüksek ${fs.statSync(out).size} > kaynak ${fs.statSync(lowSrc).size}`);
-  });
   await t('ekran kartı (NVENC) seçilince h264_nvenc ve cq kullanılır; hata metni tanınır', () => {
     const n = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', tmpDir: OUT });
     const a = n.steps[0].args;
