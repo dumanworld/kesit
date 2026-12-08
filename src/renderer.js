@@ -297,7 +297,7 @@
 
     el.app.dataset.state = 'loaded';
     document.querySelectorAll('.fb-center').forEach((n) => { n.inert = false; });
-    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, $('btnMute'), $('btnOut'), ...TRANSPORT()]
+    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, $('btnMute'), ...TRANSPORT()]
       .forEach((n) => { n.disabled = false; });
     el.tTotal.textContent = fmtTime(r.info.duration);
     $('fHdr').hidden = !r.info.hdr;
@@ -705,9 +705,6 @@
     document.querySelectorAll('#segQual button').forEach((btn) => btn.setAttribute('aria-checked', String(!state.shrink && btn.dataset.v === state.compress)));
     document.querySelectorAll('#segShrink button').forEach((btn) => btn.setAttribute('aria-checked', String(+btn.dataset.v === state.shrink)));
     const resOn = state.resize && short > state.resize + 1;
-    const qual = { medium: 'Orta', low: 'Düşük' }[state.compress];
-    $('outLabel').textContent = [resOn ? `${state.resize}p` : '', state.shrink ? `%${state.shrink} küçük` : qual || ''].filter(Boolean).join(' · ') || 'Orijinal';
-    $('btnOut').classList.toggle('on', !!(resOn || compressed()));
     const vf = G.videoFilter({ info: state.info, crop: state.crop, resize: state.resize });
     const busy = measuring();
     // Zaten çok sıkıştırılmış videoda yeniden kodlamak dosyayı büyütür: söyle
@@ -774,7 +771,6 @@
     $('btnMute').classList.toggle('muted', !!muted);
     $('btnMute').setAttribute('aria-pressed', String(!!muted));
     $('btnMute').setAttribute('aria-label', muted ? 'Kaydederken ses kaldırılacak' : 'Ses kaydedilecek');
-    $('muteLabel').textContent = state.info && !state.info.hasAudio ? 'Ses yok' : muted ? 'Sessiz' : 'Sesli';
     $('btnMute').title = !state.info || state.info.hasAudio
       ? (muted ? 'Ses kaldırılacak: tıkla, ses kalsın' : 'Ses açık: tıkla, kaydederken ses kaldırılsın')
       : 'Bu videoda ses yok';
@@ -1947,6 +1943,7 @@
   function openSaveMenu(focus) {
     saveMenu.hidden = false;
     btnSaveMenu.setAttribute('aria-expanded', 'true');
+    renderSummary();
     if (focus) { const f = saveMenu.querySelector('.mitem:not(:disabled)'); if (f) f.focus(); }
   }
   function closeSaveMenu(returnFocus) {
@@ -1982,46 +1979,6 @@
     if (e.key !== 'Escape') return;
     if (!saveMenu.hidden) { e.preventDefault(); e.stopPropagation(); closeSaveMenu(false); }
     else if (!ratioMenu.hidden) { e.preventDefault(); e.stopPropagation(); closeRatioMenu(false); }
-  }, true);
-  // Sol üstteki çıktı ayarları (çözünürlük, kalite, dosya boyutu)
-  const outMenu = $('outMenu'), btnOut = $('btnOut');
-  function openOutMenu(focus) {
-    outMenu.hidden = false;
-    btnOut.setAttribute('aria-expanded', 'true');
-    renderSummary();
-    if (focus) { const f = outMenu.querySelector('.seg button[aria-checked="true"]:not(:disabled)'); if (f) f.focus(); }
-  }
-  function closeOutMenu(returnFocus) {
-    if (outMenu.hidden) return;
-    outMenu.hidden = true;
-    btnOut.setAttribute('aria-expanded', 'false');
-    if (returnFocus) btnOut.focus();
-  }
-  btnOut.addEventListener('click', (e) => {
-    if (outMenu.hidden) openOutMenu(e.detail === 0); else closeOutMenu(e.detail === 0);
-    if (e.detail > 0) btnOut.blur();
-  });
-  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.out-wrap')) closeOutMenu(false); });
-  outMenu.addEventListener('keydown', (e) => {
-    const seg = document.activeElement && document.activeElement.closest('.seg');
-    if (seg && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-      e.preventDefault();
-      const bs = [...seg.querySelectorAll('button:not(:disabled)')];
-      const n = bs[bs.indexOf(document.activeElement) + (e.key === 'ArrowRight' ? 1 : -1)];
-      if (n) n.click();
-    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const segs = [...outMenu.querySelectorAll('.seg')];
-      const i = segs.indexOf(seg);
-      const t = segs[(i + (e.key === 'ArrowDown' ? 1 : -1) + segs.length) % segs.length];
-      const f = t && (t.querySelector('button[aria-checked="true"]:not(:disabled)') || t.querySelector('button:not(:disabled)'));
-      if (f) f.focus();
-    } else if (e.key === 'Escape') { e.preventDefault(); closeOutMenu(true); }
-    else if (e.key === 'Tab') closeOutMenu(false);
-    e.stopPropagation();
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !outMenu.hidden) { e.preventDefault(); e.stopPropagation(); closeOutMenu(false); }
   }, true);
   onClick($('btnSaveVersion'), () => { setSaveMode('version'); doExport('version'); });
   onClick($('btnOverwrite'), () => { setSaveMode('overwrite'); doExport(true); });
@@ -2098,7 +2055,12 @@
       if (e.key === 'Escape' && state.exporting) api.cancelExport();
       return;
     }
-    if (ctrl && (k === 's' || e.code === 'KeyS')) { e.preventDefault(); doExport(e.shiftKey ? false : 'version'); return; }
+    if (ctrl && (k === 's' || e.code === 'KeyS')) {
+      e.preventDefault();
+      if (e.altKey) doExport(true);
+      else doExport(e.shiftKey ? false : 'version');
+      return;
+    }
     if (ctrl && e.shiftKey && (k === 'c' || e.code === 'KeyC')) { e.preventDefault(); copyToClipboard(); return; }
     if (ctrl && !e.altKey && (k === 'z' || e.code === 'KeyZ')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (ctrl && !e.altKey && (k === 'y' || e.code === 'KeyY')) { e.preventDefault(); redo(); return; }
@@ -2246,7 +2208,7 @@
     el.app.dataset.state = 'empty';
     document.querySelectorAll('.fb-center').forEach((n) => { n.inert = true; });
     el.strip.innerHTML = '';
-    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, el.optMute, el.btnExport, el.btnSaveAs, $('btnSaveMenu'), $('btnCopy'), $('btnMute'), $('btnOut'), ...TRANSPORT(),
+    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, el.optMute, el.btnExport, el.btnSaveAs, $('btnSaveMenu'), $('btnCopy'), $('btnMute'), ...TRANSPORT(),
       ...document.querySelectorAll('.seg button')].forEach((n) => { n.disabled = true; });
     el.inTime.value = el.outTime.value = fmtTime(0);
     el.tNow.textContent = el.tTotal.textContent = fmtTime(0);
@@ -2370,7 +2332,7 @@
     { label: 'Dosya', items: [
       { label: 'Video aç…', keys: 'Ctrl O', run: openDialog },
       { label: 'Kaydet', keys: 'Ctrl S', run: () => doExport('version'), on: () => hasFile() && hasEdits() && outputDuration() >= 0.05 },
-      { label: 'Orijinalin üstüne kaydet', run: () => doExport(true), on: () => hasFile() && hasEdits() && outputDuration() >= 0.05 },
+      { label: 'Orijinalin üstüne kaydet', keys: 'Ctrl Alt S', run: () => doExport(true), on: () => hasFile() && hasEdits() && outputDuration() >= 0.05 },
       { label: 'Farklı kaydet…', keys: 'Ctrl Shift S', run: () => doExport(false), on: () => hasFile() && outputDuration() >= 0.05 },
       { label: 'Panoya kopyala', keys: 'Ctrl Shift C', run: copyToClipboard, on: () => hasFile() && outputDuration() >= 0.05 && estimateSize() <= CLIP_MAX },
       { label: 'Bu kareyi PNG olarak kaydet…', run: saveFrame, on: hasFile },
