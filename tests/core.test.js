@@ -127,7 +127,8 @@ async function t(name, fn) {
   });
   // Akıllı kesim: 2 sn'de bir anahtar kare, B-kareli 20 sn'lik bir video üretilir
   const GOP = o('gop.mp4');
-  execFileSync(FF, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+  // Üretim ve karşılaştırma sistemdeki ffmpeg ile (paketteki exe'de lavfi ve ssim yok)
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
     '-t', '20', '-c:v', 'libx264', '-preset', 'veryfast', '-g', '60', '-bf', '2', '-pix_fmt', 'yuv420p', '-c:a', 'aac', GOP]);
   const gop = await F.probe(FF, GOP);
   const gopPackets = F.parsePackets(execFileSync(FF, F.packetArgs(GOP)).toString());
@@ -139,6 +140,17 @@ async function t(name, fn) {
     assert(!F.smartCutEligible({ info: gop, output: 'x.mp4', quality: 'precise', resize: 720 }));
     assert(!F.smartCutEligible({ info: gop, output: 'x.mp4', quality: 'precise', compress: 'low' }));
     assert(!F.smartCutEligible({ info: { ...gop, rotation: 90 }, output: 'x.mp4', quality: 'precise' }));
+  });
+  await t('akıllı kesim: açık GOP videoda kullanılmaz, uzun paket listesi okunur', () => {
+    const og = o('opengop.mp4');
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30', '-t', '8', '-c:v', 'libx264', '-preset', 'veryfast',
+      '-g', '60', '-bf', '3', '-x264-params', 'open-gop=1:scenecut=0', '-pix_fmt', 'yuv420p', og]);
+    const pk = F.parsePackets(execFileSync(FF, F.packetArgs(og)).toString());
+    assert(F.openGop(pk)); assert(!F.openGop(gopPackets));
+    const plan = F.buildExportPlan({ input: og, output: o('x.mp4'), info: { ...gop, duration: 8 }, segments: [[1, 7]], quality: 'precise', packets: pk, tmpDir: OUT });
+    assert.notStrictEqual(plan.quality, 'smart');
+    const big = ['#tb 0: 1/30'].concat(Array.from({ length: 200000 }, (_, i) => `0, ${i}, ${i}, 1, 100, 0x0${i % 30 ? ', F=0x0' : ''}`)).join('\n');
+    assert.strictEqual(F.parsePackets(big).pts.length, 200000);
   });
   for (const [name, segs] of [['tek parça', [[3.4, 15.5]]], ['üç parça', [[0.5, 4.1], [6, 13.3], [15.2, 19]]]]) {
     await run(`akıllı kesim: ${name}, kare sayısı tam`, { input: GOP, output: o(`ak-${segs.length}.mp4`), info: gop, segments: segs, quality: 'precise', packets: gopPackets }, { audio: true });
@@ -152,7 +164,7 @@ async function t(name, fn) {
       const pr = o(`akp-${segs.length}.mp4`);
       const tmpDir = fs.mkdtempSync(path.join(OUT, 'tmp-'));
       for (const st of F.buildExportPlan({ input: GOP, output: pr, info: gop, segments: segs, quality: 'precise', tmpDir }).steps) await F.run(FF, st.args, { duration: st.duration });
-      require('child_process').spawnSync(FF, ['-hide_banner', '-i', o(`ak-${segs.length}.mp4`), '-i', pr, '-lavfi', `ssim=stats_file=${o('ss.txt').replace(/\\/g, '/')}`, '-f', 'null', '-']);
+      require('child_process').spawnSync('ffmpeg', ['-hide_banner', '-i', o(`ak-${segs.length}.mp4`), '-i', pr, '-lavfi', 'ssim=stats_file=ss.txt', '-f', 'null', '-'], { cwd: OUT });
       const min = Math.min(...fs.readFileSync(o('ss.txt'), 'utf8').trim().split('\n').map((l) => +l.match(/All:([0-9.]+)/)[1]));
       assert(min > 0.98, `en düşük kare benzerliği ${min}`);
     });

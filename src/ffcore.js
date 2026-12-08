@@ -133,10 +133,21 @@
       key.push(!/F=0x/.test(line)); // framecrc yalnız anahtar olmayan paketlere F=0x… yazar
     }
     if (!pts.length) return null;
-    const p0 = Math.min(...pts);
+    let p0 = Infinity; for (const t of pts) if (t < p0) p0 = t; // Math.min(...) uzun videoda yığını taşırır
     return { pts: pts.map((t) => t - p0), key };
   }
   const fmt6 = (n) => (Math.max(0, n)).toFixed(6);
+  // Açık GOP: anahtar kareden sonra çözülüp ondan önce gösterilen kare varsa, o kare bir önceki GOP'a dayanır;
+  // gövde anahtar kareden kopyalanınca bu kareler bozulur. Böyle videolarda akıllı kesim kullanılmaz.
+  function openGop(packets) {
+    const { pts, key } = packets;
+    let k = -1;
+    for (let i = 0; i < pts.length; i++) {
+      if (key[i]) { k = pts[i]; continue; }
+      if (k >= 0 && pts[i] < k - 1e-6) return true;
+    }
+    return false;
+  }
   function smartCutSteps(opts, segments, withAudio) {
     const { input, output, info, packets, tmpDir } = opts;
     const fps = info.fps || 30;
@@ -144,7 +155,8 @@
     const keys = packets.pts.filter((_, i) => packets.key[i]).sort((x, y) => x - y);
     const steps = [], tmpFiles = [], pieces = [];
     const enc = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-profile:v', SMART_PROFILES[info.videoProfile], '-pix_fmt', info.pixFmt];
-    const annexb = ['-bsf:v', 'h264_mp4toannexb', '-f', 'mpegts'];
+    // dump_extra: SPS/PPS her anahtar karenin önüne yazılır; gövde, baş kısmın (x264) başlığıyla çözülmez.
+    const annexb = ['-bsf:v', 'h264_mp4toannexb,dump_extra=freq=keyframe', '-f', 'mpegts'];
     const piece = (dur) => { const p = path.join(tmpDir, `akilli${pieces.length + 1}.ts`); pieces.push({ p, dur }); tmpFiles.push(p); return p; };
     const encode = (x, y) => steps.push({
       args: ['-y', '-hide_banner', '-noautorotate', '-ss', fmt6(x), '-i', input, '-t', fmt6(y - x), '-map', '0:v:0', '-an', ...enc, ...annexb, ...PROGRESS, piece(y - x)],
@@ -175,12 +187,13 @@
     if (withAudio) for (const [a, b] of segments) { if (a > 0) args.push('-ss', fmt6(a)); args.push('-t', fmt6(b - a), '-i', input); }
     args.push('-map', '0:v:0');
     if (withAudio) {
-      if (segments.length === 1) args.push('-map', '1:a:0');
-      else {
+      if (segments.length === 1) {
+        // Tek parçada AAC ses olduğu gibi kopyalanır (uzun videoda sesi kodlamak sürenin çoğunu alıyordu)
+        args.push('-map', '1:a:0', ...(info.audioCodec === 'aac' ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '192k']));
+      } else {
         const ins = segments.map((_, i) => `[${i + 1}:a:0]`).join('');
-        args.push('-filter_complex', `${ins}concat=n=${segments.length}:v=0:a=1[a]`, '-map', '[a]');
+        args.push('-filter_complex', `${ins}concat=n=${segments.length}:v=0:a=1[a]`, '-map', '[a]', '-c:a', 'aac', '-b:a', '192k');
       }
-      args.push('-c:a', 'aac', '-b:a', '192k');
     } else args.push('-an');
     const outDuration = segments.reduce((s, [a, b]) => s + (b - a), 0);
     args.push('-c:v', 'copy', '-movflags', '+faststart', ...PROGRESS, output);
@@ -239,7 +252,7 @@
     const steps = [];
     const tmpFiles = [];
 
-    if (quality === 'precise' && opts.packets && smartCutEligible(opts)) {
+    if (quality === 'precise' && opts.packets && smartCutEligible(opts) && !openGop(opts.packets)) {
       const sc = smartCutSteps(opts, segments, withAudio);
       steps.push(...sc.steps); tmpFiles.push(...sc.tmpFiles);
       return { steps, tmpFiles, outDuration, outW, outH, quality: 'smart' };
@@ -389,7 +402,7 @@
   const nvencFailed = (stderr) => /nvenc|nvcuda|cuda|OpenEncodeSession|No capable devices|Error (while )?opening encoder|Could not open encoder/i.test(stderr || '');
 
   return {
-    nvencFailed, parseProbe, buildExportPlan, smartCutEligible, packetArgs, parsePackets, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
+    nvencFailed, parseProbe, buildExportPlan, smartCutEligible, packetArgs, parsePackets, openGop, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
     probeError: (stderr) => /No such file|Invalid data found|could not find codec|Permission denied/i.test(stderr) && !/Duration:/.test(stderr)
   };
 });

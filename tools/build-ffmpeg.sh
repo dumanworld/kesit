@@ -61,7 +61,7 @@ cd ffmpeg
   --enable-demuxer=mov,matroska,avi,mpegts,mpegps,mpegvideo,flv,asf,mp3,wav,concat,h264,hevc,image2,png_pipe \
   --enable-muxer=mp4,mov,ipod,tgp,matroska,webm,avi,mpegts,flv,asf,mpeg1system,mpeg2vob,image2,image2pipe,null,framecrc \
   --enable-parser=h264,hevc,aac,aac_latm,mpegaudio,ac3,vp8,vp9,mpeg4video,mpegvideo,opus,vorbis,flac,mjpeg,png,dca,vc1,dvd_nav \
-  --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,vp9_superframe,vp9_superframe_split,extract_extradata,mpeg4_unpack_bframes,null \
+  --enable-bsf=h264_mp4toannexb,dump_extra,hevc_mp4toannexb,aac_adtstoasc,vp9_superframe,vp9_superframe_split,extract_extradata,mpeg4_unpack_bframes,null \
   --enable-filter=overlay,crop,scale,setsar,setpts,asetpts,concat,null,anull,format,aformat,zscale,tonemap,trim,atrim,aresample,transpose,hflip,vflip,rotate,buffer,buffersink,abuffer,abuffersink,split,asplit,copy,acopy \
   --enable-protocol=file,pipe \
   --extra-cflags="-I$PREFIX/include" --extra-ldflags="-L$PREFIX/lib -static" --extra-libs="-lstdc++"
