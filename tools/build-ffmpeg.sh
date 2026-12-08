@@ -39,13 +39,14 @@ if [ ! -f "$PREFIX/lib/libzimg.a" ]; then
     make -j"$JOBS" && make install)
 fi
 
+# --disable-autodetect çoklu iş parçacığını da kapatır; --enable-w32threads onu geri açar (yoksa çözme ve filtreler tek çekirdekte çalışır).
 # --- FFmpeg: yalnızca Kesit'in kullandığı bileşenler ---
 [ -d ffmpeg ] || git clone --depth 1 --branch "$FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git ffmpeg
 cd ffmpeg
 ./configure --prefix="$PREFIX" --arch=x86_64 --target-os=mingw32 --cross-prefix=$HOST- \
   --pkg-config=pkg-config --pkg-config-flags=--static \
   --enable-gpl --enable-libx264 --enable-libzimg --enable-zlib \
-  --disable-everything --disable-autodetect --disable-doc --disable-debug \
+  --disable-everything --disable-autodetect --enable-w32threads --disable-doc --disable-debug \
   --disable-ffprobe --disable-ffplay --enable-ffmpeg --disable-network \
   --enable-decoder=h264,hevc,prores,mpeg4,mpeg2video,mpeg1video,vp8,vp9,mjpeg,png,dnxhd,h263,vc1,wmv1,wmv2,wmv3,msmpeg4v3,flv,dvvideo,aac,aac_latm,mp3float,mp2float,mp3,mp2,ac3,eac3,opus,vorbis,flac,alac,wmav1,wmav2,dca,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_u8,pcm_alaw,pcm_mulaw \
   --enable-encoder=libx264,aac,png,mjpeg \
