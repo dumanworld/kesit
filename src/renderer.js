@@ -2091,10 +2091,67 @@
   ro.observe(el.track);
 
   api.onOpenFile((p) => requestOpen(p));
+  api.onShrinkFile(({ path, percent }) => queueShrink(path, percent));
   api.onOpenImage((p) => addImageFile(p));
   api.onBeforeClose(() => confirmLeave());
   api.onZoomChanged((z) => toast(`Yakınlaştırma %${Math.round(z * 100)}`, 'ok', [], 1600));
-  api.initialFile().then((p) => { if (p) openFile(p); });
+  Promise.all([api.initialFile(), api.initialShrink()]).then(([p, pct]) => {
+    if (p && pct) queueShrink(p, pct);
+    else if (p) openFile(p);
+  });
+
+  // ---------- Sağ tık: Kesit ile küçült (%25 / %50 / %75) ----------
+  // Video açılır, hedef boyuta göre bit hızı ve gerekirse çözünürlük seçilir, sonuç yanına ad_kesit.mp4 olarak kaydedilir.
+  // Birden çok dosya seçilirse sırayla işlenir.
+  const shrinkQueue = [];
+  let shrinking = false;
+  async function queueShrink(path, percent) {
+    shrinkQueue.push({ path, percent });
+    if (shrinking) return;
+    shrinking = true;
+    try {
+      while (shrinkQueue.length) await shrinkOne(shrinkQueue.shift());
+    } finally {
+      shrinking = false;
+    }
+  }
+  async function shrinkOne({ path, percent }) {
+    while (state.exporting) await new Promise((res) => setTimeout(res, 500));
+    if (state.file !== path) {
+      if (!(await confirmLeave())) return;
+      await openFile(path);
+    }
+    if (!state.info || !state.fileSize) return;
+    v.pause();
+    const before = state.fileSize;
+    state.exporting = true;
+    el.exBar.style.transform = 'scaleX(0)';
+    el.exPct.textContent = '%0';
+    el.exLabel.textContent = 'Hazırlanıyor';
+    $('exTitle').textContent = `%${percent} küçültülüyor`;
+    el.btnCancel.hidden = false;
+    focusBeforeSave = document.activeElement;
+    el.exportModal.hidden = false;
+    setBackgroundInert(true);
+    el.btnCancel.disabled = false;
+    el.btnCancel.focus();
+    const r = await api.shrinkVideo({ input: state.file, info: state.info, size: before, percent });
+    state.exporting = false;
+    el.exportModal.hidden = true;
+    setBackgroundInert(false);
+    restoreFocusAfterSave();
+    if (r.ok) {
+      const name = r.output.split(/[\\/]/).pop();
+      toast(`Kaydedildi: ${name} · ${fmtBytes(before)} → ${fmtBytes(r.size)}`, 'ok', [
+        { label: 'Klasörde göster', fn: () => api.showInFolder(r.output) },
+        { label: 'Aç', fn: () => api.openPath(r.output) }
+      ], 15000);
+    } else if (r.canceled) {
+      toast('Küçültme iptal edildi');
+    } else {
+      toast(`Küçültülemedi. ${r.error}`, 'error');
+    }
+  }
 
   // ---------- Videoyu kapat ----------
   async function closeFile() {

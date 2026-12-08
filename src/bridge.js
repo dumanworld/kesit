@@ -295,6 +295,27 @@
     }
   }
 
+  // ---- Hedef boyuta küçültme (sağ tık menüsü) ----
+  // percent: dosyayı yüzde kaç küçültmeli (25/50/75). Çıktı orijinalin yanına ad_kesit.mp4 olarak yazılır.
+  // Kodlayıcı bit hızını tam tutturamazsa (çok durağan ya da çok hareketli video) bit hızı düzeltilip yeniden denenir.
+  async function shrinkVideo({ input, info, size, percent }) {
+    const target = size * (1 - percent / 100);
+    const output = await uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + '_kesit', '.mp4');
+    let want = target, r = null, got = 0;
+    for (let i = 0; i < 3; i++) {
+      const tp = C.targetPlan(info, want, { encoder: nvencOk === false ? 'x264' : 'nvenc' });
+      r = await exportVideo({ input, output, info, segments: [[0, info.duration]], quality: 'precise', resize: tp.resize, target: tp.target });
+      if (!r.ok) return r;
+      const st = await invoke('fs_stat', { path: output }).catch(() => null);
+      got = st && st.size ? st.size : 0;
+      if (!got || got <= target * 1.03) break;
+      if (i === 2) break;
+      emit('export-progress', { p: 0, label: 'Boyut tutmadı, yeniden kodlanıyor' });
+      want *= (target / got) * 0.97;
+    }
+    return { ...r, size: got, target };
+  }
+
   // ---- Yakınlaştırma ----
   const ZOOM_MIN = 0.8, ZOOM_MAX = 1.5;
   let settings = {};
@@ -330,6 +351,7 @@
     emit(IMAGE_EXT.has(P.extname(p).toLowerCase()) ? 'open-image' : 'open-file', p);
   });
   T.event.listen('open-file', (e) => { if (e.payload) emit('open-file', e.payload); });
+  T.event.listen('shrink-file', (e) => { if (e.payload) emit('shrink-file', e.payload); });
 
   // ---- Kapanırken bekleyen yedeği Geri Dönüşüm Kutusu'na gönder ----
   let beforeClose = null; // arayüz: kaydedilmemiş değişiklikleri sorar, false dönerse kapanmaz
@@ -343,6 +365,7 @@
   window.kesit = {
     nativeDrop: true,
     initialFile: () => invoke('initial_file'),
+    initialShrink: () => invoke('initial_shrink'),
     openDialog: () => invoke('pick_video'),
 
     probe: async (file) => {
@@ -424,6 +447,7 @@
       uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + suffix, ext),
 
     exportVideo,
+    shrinkVideo,
     sampleBitrate,
     cancelExport: async () => { exportCanceled = true; await kill(exportJob); },
 
@@ -448,6 +472,7 @@
     pathForFile: () => '',
 
     onOpenFile: on('open-file'),
+    onShrinkFile: on('shrink-file'),
     onOpenImage: on('open-image'),
     onBeforeClose: (fn) => { beforeClose = fn; },
     pickImage: () => invoke('pick_image'),

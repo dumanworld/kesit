@@ -26,6 +26,7 @@ struct AppState {
     jobs: Mutex<HashMap<u32, Arc<Mutex<Child>>>>,
     killed: Mutex<HashSet<u32>>,
     initial_file: Mutex<Option<String>>,
+    initial_shrink: Mutex<Option<u32>>,
     temp_root: PathBuf,
     temp_seq: AtomicU32,
     ffmpeg: PathBuf,
@@ -90,6 +91,15 @@ fn file_from_args(args: &[String]) -> Option<String> {
         .filter(|a| !a.starts_with('-'))
         .find(|a| Path::new(a).is_file())
         .map(|a| std::fs::canonicalize(a).map(|p| simplify(&p)).unwrap_or_else(|_| a.clone()))
+}
+
+/// Sağ tık menüsündeki "Kesit ile küçült": `--kucult=50` → dosyayı %50 küçült.
+fn shrink_from_args(args: &[String]) -> Option<u32> {
+    args.iter()
+        .skip(1)
+        .find_map(|a| a.strip_prefix("--kucult="))
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|p| (1..=95).contains(p))
 }
 
 /// Windows'ta canonicalize'ın eklediği \\?\ önekini kaldırır.
@@ -423,6 +433,11 @@ fn initial_file(state: State<'_, AppState>) -> Option<String> {
 }
 
 #[tauri::command]
+fn initial_shrink(state: State<'_, AppState>) -> Option<u32> {
+    state.initial_shrink.lock().unwrap().take()
+}
+
+#[tauri::command]
 async fn pick_video(app: AppHandle) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut d = app
@@ -646,6 +661,14 @@ fn menu_key(ext: &str) -> String {
     format!(r"HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.{ext}\shell\Kesit")
 }
 
+#[cfg(windows)]
+const SHRINK_STEPS: [u32; 3] = [25, 50, 75];
+
+#[cfg(windows)]
+fn shrink_key(ext: &str) -> String {
+    format!(r"HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.{ext}\shell\KesitKucult")
+}
+
 /// Videolara sağ tıklayınca "Kesit ile düzenle". Yönetici izni gerektirmez (HKCU).
 #[cfg(windows)]
 fn register_context_menu(temp_root: &Path) {
@@ -657,6 +680,13 @@ fn register_context_menu(temp_root: &Path) {
         let key = menu_key(ext);
         txt += &format!("[{key}]\r\n@=\"Kesit ile düzenle\"\r\n\"Icon\"=\"{},0\"\r\n\r\n", esc(&exe));
         txt += &format!("[{key}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" \"%1\"")));
+        // "Kesit ile küçült" alt menüsü: dosyayı hedef boyuta küçültüp yanına kaydeder
+        let sub = shrink_key(ext);
+        txt += &format!("[{sub}]\r\n\"MUIVerb\"=\"Kesit ile küçült\"\r\n\"Icon\"=\"{},0\"\r\n\"SubCommands\"=\"\"\r\n\r\n", esc(&exe));
+        for (i, p) in SHRINK_STEPS.iter().enumerate() {
+            txt += &format!("[{sub}\\shell\\{i}]\r\n\"MUIVerb\"=\"%{p} küçült\"\r\n\r\n");
+            txt += &format!("[{sub}\\shell\\{i}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" --kucult={p} \"%1\"")));
+        }
     }
     let file = temp_root.join("sag-tik.reg");
     let mut bytes = vec![0xFF, 0xFE];
@@ -673,8 +703,10 @@ fn register_context_menu(temp_root: &Path) {
 #[cfg(windows)]
 fn unregister_context_menu() {
     for ext in VIDEO_EXT {
-        let key = menu_key(ext).replacen("HKEY_CURRENT_USER", "HKCU", 1);
-        let _ = hidden_command("reg").args(["delete", key.as_str(), "/f"]).status();
+        for k in [menu_key(ext), shrink_key(ext)] {
+            let key = k.replacen("HKEY_CURRENT_USER", "HKCU", 1);
+            let _ = hidden_command("reg").args(["delete", key.as_str(), "/f"]).status();
+        }
     }
 }
 
@@ -765,6 +797,7 @@ pub fn run() {
     let tmp_root = std::env::temp_dir().join(format!("kesit-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp_root);
     let initial = file_from_args(&args);
+    let args_for_state = args.clone();
     let temp_for_exit = tmp_root.clone();
     std::thread::spawn(clean_clipboard_root);
 
@@ -775,7 +808,14 @@ pub fn run() {
                 let _ = w.set_focus();
             }
             if let Some(f) = file_from_args(&argv) {
-                let _ = app.emit("open-file", f);
+                match shrink_from_args(&argv) {
+                    Some(p) => {
+                        let _ = app.emit("shrink-file", serde_json::json!({ "path": f, "percent": p }));
+                    }
+                    None => {
+                        let _ = app.emit("open-file", f);
+                    }
+                }
             }
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -800,6 +840,7 @@ pub fn run() {
                 jobs: Mutex::new(HashMap::new()),
                 killed: Mutex::new(HashSet::new()),
                 initial_file: Mutex::new(initial.clone()),
+                initial_shrink: Mutex::new(shrink_from_args(&args_for_state)),
                 temp_root: tmp_root.clone(),
                 temp_seq: AtomicU32::new(1),
                 ffmpeg,
@@ -811,7 +852,7 @@ pub fn run() {
             fs_exists, fs_stat, fs_write_base64, fs_write_text, fs_rename, fs_remove, fs_remove_dir, fs_mkdtemp, temp_root,
             trash_item, set_hidden, reveal, open_path, open_url,
             clipboard_target, clipboard_copy_file, classic_menu_get, classic_menu_set, restart_explorer,
-            initial_file, pick_video, pick_image, pick_save, update_check, update_install,
+            initial_file, initial_shrink, pick_video, pick_image, pick_save, update_check, update_install,
             get_settings, set_settings, set_zoom, set_titlebar, selftest_report
         ])
         .build(tauri::generate_context!())

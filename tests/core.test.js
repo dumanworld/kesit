@@ -111,6 +111,29 @@ async function t(name, fn) {
     const l = F.buildExportPlan({ input: L, output: o('q.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'low', tmpDir: OUT });
     assert.strictEqual(l.steps[0].args[l.steps[0].args.indexOf('-crf') + 1], '28');
   });
+  await t('hedef boyut: bit hızı süreden hesaplanır, az bitte çözünürlük düşer, çıktı hedefe yakın', () => {
+    const info = { ...land, duration: 100, width: 1920, height: 1080, fps: 30, hasAudio: true };
+    const big = F.targetPlan(info, 100 * 1e6, { encoder: 'nvenc' }); // 8 Mb/sn: 1080p kalır
+    assert.strictEqual(big.resize, 0); assert.strictEqual(big.target.a, 128); assert(Math.abs(big.target.v - (8000 * 0.97 - 128)) < 2);
+    const mid = F.targetPlan(info, 20 * 1e6, { encoder: 'nvenc' }); // ~1,5 Mb/sn → 1080p'de piksel başına bit az
+    assert(mid.resize === 720 || mid.resize === 1080 || mid.resize === 540, String(mid.resize));
+    const tiny = F.targetPlan(info, 2 * 1e6, { encoder: 'nvenc' });
+    assert.strictEqual(tiny.resize, 360); assert.strictEqual(tiny.target.a, 64);
+    const cpu = F.targetPlan(info, 20 * 1e6, { encoder: 'x264' });
+    assert(cpu.resize <= (mid.resize || 1080), 'işlemcide (H.264) daha erken küçülür');
+    const a = F.buildExportPlan({ input: L, output: o('h.mp4'), info: land, segments: [[0, land.duration]], quality: 'precise', target: { v: 1500, a: 96 }, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
+    assert(a.includes('hevc_nvenc') && a[a.indexOf('-b:v') + 1] === '1500k' && a.includes('-maxrate') && !a.includes('-cq'));
+    assert.strictEqual(a[a.indexOf('-b:a') + 1], '96k');
+    assert(!F.smartCutEligible({ info: land, output: o('h.mp4'), target: { v: 1, a: 1 }, canRotate: true }));
+    // gerçek kodlama (x264): 10 sn'lik videoda hedefin ±%20'si
+    const size = fs.statSync(L).size, target = size * 0.25;
+    const tp = F.targetPlan(land, target, { encoder: 'x264' });
+    const out = o('hedef.mp4');
+    const pl = F.buildExportPlan({ input: L, output: out, info: land, segments: [[0, land.duration]], quality: 'precise', resize: tp.resize, target: tp.target, encoder: 'x264', tmpDir: OUT });
+    for (const st of pl.steps) execFileSync(FF, st.args, { stdio: 'ignore' });
+    const got = fs.statSync(out).size;
+    assert(got < target * 1.2 && got > target * 0.5, `hedef ${target}, çıktı ${got}`);
+  });
   await t('ekran kartı (NVENC) seçilince h264_nvenc ve cq kullanılır; hata metni tanınır', () => {
     const n = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', tmpDir: OUT });
     const a = n.steps[0].args;
