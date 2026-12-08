@@ -153,7 +153,11 @@
     if (quality === 'precise') {
       // NVIDIA kartı kullanılırken video da kartta çözülür (NVDEC), kareler işlemciye alınıp filtrelenir.
       // Kart bu kodeki çözemiyorsa ffmpeg kendiliğinden işlemciye geçer.
-      const hw = opts.encoder === 'nvenc' && segments.length <= 8 ? ['-hwaccel', 'cuda'] : [];
+      // Ölçüm (8 çekirdek + RTX 5070): HEVC'de kartta çözmek çok hızlı; 1080p H.264'te işlemci daha hızlı,
+      // 4K H.264'te yalnız küçültürken kart öne geçiyor.
+      const big = (info.codedWidth || info.width) * (info.codedHeight || info.height) > 1920 * 1088;
+      const gpuDecode = /^(hevc|vp9)$/.test(info.videoCodec) || (info.videoCodec === 'h264' && big && scaled);
+      const hw = opts.encoder === 'nvenc' && gpuDecode && segments.length <= 8 ? ['-hwaccel', 'cuda'] : [];
       if (segments.length === 1) {
         const [a, b] = segments[0];
         const args = ['-y', '-hide_banner', ...hw, '-ss', fmt(a), '-i', input];

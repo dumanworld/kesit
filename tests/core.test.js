@@ -115,8 +115,10 @@ async function t(name, fn) {
     const n = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', tmpDir: OUT });
     const a = n.steps[0].args;
     assert(a.includes('h264_nvenc')); assert.strictEqual(a[a.indexOf('-cq') + 1], '30'); assert(!a.includes('-crf'));
-    assert.strictEqual(a[a.indexOf('-preset') + 1], 'p1'); assert.strictEqual(a[a.indexOf('-hwaccel') + 1], 'cuda');
-    const k = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2], [3, 4]], quality: 'precise', resize: 720, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
+    assert.strictEqual(a[a.indexOf('-preset') + 1], 'p1'); assert(!a.includes('-hwaccel')); // 1080p H.264: işlemcide çözmek daha hızlı
+    const hv = F.buildExportPlan({ input: L, output: o('n.mp4'), info: { ...land, videoCodec: 'hevc' }, segments: [[0, 2]], quality: 'precise', encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
+    assert.strictEqual(hv[hv.indexOf('-hwaccel') + 1], 'cuda');
+    const k = F.buildExportPlan({ input: L, output: o('n.mp4'), info: { ...land, videoCodec: 'hevc' }, segments: [[0, 2], [3, 4]], quality: 'precise', resize: 720, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
     assert.strictEqual(k[k.indexOf('-preset') + 1], 'p4'); assert.strictEqual(k.filter((x) => x === '-hwaccel').length, 2);
     const x = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', resize: 720, tmpDir: OUT }).steps[0].args;
     assert(!x.includes('-hwaccel'));
