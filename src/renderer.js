@@ -2404,7 +2404,7 @@
       '-',
       { label: 'Koyu tema', check: () => theme === 'dark', run: toggleTheme },
       { label: 'Tema renkleri…', run: showColors, hint: 'Vurgu rengi ve zemin tonu' },
-      ...(api.isWindows ? [{ label: 'Saydam pencere', check: () => micaOn && micaSupported, on: () => micaSupported, run: toggleMica, hint: "Pencere zemini masaüstünün renginden hafifçe alır, Fotoğraflar uygulamasındaki gibi (yalnız Windows 11)" }] : []),
+      ...(api.isWindows ? [{ label: 'Saydam pencere', check: () => micaOn && micaSupported, on: () => micaSupported, run: toggleMica, hint: "Pencere zemini Windows 11 akrilik bulanıklığıyla yarı saydam olur (yalnız Windows 11)" }] : []),
       { label: 'Yalnız kırpılan alanı göster', check: () => !!state.cropView, on: () => hasFile() && !!state.crop, run: toggleCropView, hint: 'Kırpılan kısım pencereyi doldurur' },
       '-',
       { label: 'Sonucu önizle', keys: 'P', run: previewResult, on: hasFile },

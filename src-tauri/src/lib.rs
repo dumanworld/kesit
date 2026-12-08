@@ -544,7 +544,7 @@ extern "system" {
     fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const std::ffi::c_void, size: u32) -> i32;
 }
 
-// Windows sürüm numarası (Mica yalnız Windows 11'de, derleme 22000 ve sonrası)
+// Windows sürüm numarası (Acrylic sistem arka planı Windows 11 22H2 ve sonrası, derleme 22523+)
 #[cfg(windows)]
 fn windows_build() -> u32 {
     #[repr(C)]
@@ -557,8 +557,8 @@ fn windows_build() -> u32 {
     if unsafe { RtlGetVersion(&mut info) } == 0 && info.major >= 10 { info.build } else { 0 }
 }
 
-// Başlık çubuğunu temaya boyar. mica açıksa pencerenin arkasına Windows 11'in Mica zeminini koyar
-// (başlık çubuğu da saydam kalsın diye renk verilmez). Dönen değer: bu Windows Mica'yı destekliyor mu.
+// Başlık çubuğunu temaya boyar. mica (saydamlık) açıksa pencerenin arkasına Windows 11'in Acrylic zeminini koyar
+// (başlık çubuğu da saydam kalsın diye renk verilmez). Dönen değer: bu Windows Acrylic'i destekliyor mu.
 #[tauri::command]
 fn set_titlebar(window: tauri::WebviewWindow, dark: bool, caption: u32, text: u32, mica: Option<bool>) -> Result<bool, String> {
     #[cfg(windows)]
@@ -567,22 +567,18 @@ fn set_titlebar(window: tauri::WebviewWindow, dark: bool, caption: u32, text: u3
         const DWMWA_CAPTION_COLOR: u32 = 35;
         const DWMWA_TEXT_COLOR: u32 = 36;
         const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-        const DWMWA_MICA_EFFECT: u32 = 1029; // Windows 11 21H2 (belgelenmemiş)
         const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
         let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
         let build = windows_build();
-        let supported = build >= 22000;
+        let supported = build >= 22523;
         let on = supported && mica.unwrap_or(false);
         let dark_flag: i32 = if dark { 1 } else { 0 };
         let (caption, text) = if on { (DWMWA_COLOR_DEFAULT, DWMWA_COLOR_DEFAULT) } else { (caption, text) };
         unsafe {
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_flag as *const i32 as *const _, 4);
-            if build >= 22523 {
-                let kind: i32 = if on { 2 } else { 1 }; // 2 = Mica, 1 = yok
+            if supported {
+                let kind: i32 = if on { 3 } else { 1 }; // 3 = Acrylic (DWMSBT_TRANSIENTWINDOW), 1 = yok
                 DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const i32 as *const _, 4);
-            } else if supported {
-                let flag: i32 = if on { 1 } else { 0 };
-                DwmSetWindowAttribute(hwnd, DWMWA_MICA_EFFECT, &flag as *const i32 as *const _, 4);
             }
             DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption as *const u32 as *const _, 4);
             DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &text as *const u32 as *const _, 4);

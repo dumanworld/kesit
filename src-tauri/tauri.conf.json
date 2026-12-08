@@ -19,7 +19,7 @@
         "minHeight": 480,
         "center": true,
         "transparent": true,
-        "windowEffects": { "effects": ["mica"] },
+        "windowEffects": { "effects": ["acrylic"] },
         "dragDropEnabled": true
       }
     ],
