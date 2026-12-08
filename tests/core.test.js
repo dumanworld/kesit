@@ -121,6 +121,11 @@ async function t(name, fn) {
     const tiny = F.targetPlan(info, 2 * 1e6, { encoder: 'nvenc' });
     assert.strictEqual(tiny.resize, 480, 'en az 480p'); assert.strictEqual(tiny.target.a, 64); assert(tiny.lowQuality);
     assert.strictEqual(F.targetPlan({ ...info, width: 640, height: 360 }, 1e6, { encoder: 'nvenc' }).resize, 0, '480p altı video büyütülmez');
+    // uygulama içi: kırpılmış boyut ve kesilmiş süre kullanılır; elle seçilen çözünürlük korunur
+    const crop = F.targetPlan(info, 2 * 1e6, { encoder: 'nvenc', width: 640, height: 640, duration: 10 });
+    assert.strictEqual(crop.resize, 0, '10 sn, 640×640, 1,6 Mb/sn yeter'); assert(!crop.lowQuality);
+    assert.strictEqual(F.targetPlan(info, 2 * 1e6, { encoder: 'nvenc', resize: 360 }).resize, 360, 'elle 360p korunur');
+    assert.strictEqual(F.targetPlan(info, 100 * 1e6, { encoder: 'nvenc', resize: 720 }).resize, 720);
     const cpu = F.targetPlan(info, 20 * 1e6, { encoder: 'x264' });
     assert(cpu.resize <= (mid.resize || 1080), 'işlemcide (H.264) daha erken küçülür');
     const a = F.buildExportPlan({ input: L, output: o('h.mp4'), info: land, segments: [[0, land.duration]], quality: 'precise', target: { v: 1500, a: 96 }, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;

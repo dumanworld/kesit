@@ -153,7 +153,7 @@
     const overwrite = !!opts.overwrite;
     if (overwrite) {
       const ext = P.extname(opts.input).toLowerCase();
-      const q = opts.crop || opts.resize || (opts.compress && opts.compress !== 'high') ? 'precise' : opts.quality;
+      const q = opts.crop || opts.resize || opts.target || opts.shrink || (opts.compress && opts.compress !== 'high') ? 'precise' : opts.quality;
       if (q === 'precise' && ext === '.webm') {
         return { ok: false, error: 'WebM dosyasının üzerine hassas modda yazılamıyor. Farklı kaydet ile MP4 olarak kaydet.' };
       }
@@ -298,23 +298,35 @@
   // ---- Hedef boyuta küçültme (sağ tık menüsü) ----
   // percent: dosyayı yüzde kaç küçültmeli (25/50/75). Çıktı orijinalin yanına ad_kesit.mp4 olarak yazılır.
   // Kodlayıcı bit hızını tam tutturamazsa (çok durağan ya da çok hareketli video) bit hızı düzeltilip yeniden denenir.
-  async function shrinkVideo({ input, info, size, percent }) {
-    const target = size * (1 - percent / 100);
-    const output = await uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + '_kesit', '.mp4');
+  // opts: exportVideo seçenekleri + shrink (yüzde), size (kaynak bayt), base {w, h} (küçültmeden önceki çıktı boyutu).
+  // Hedef = kaynağın çıktıda kalan kısmı × (1 − shrink). Çözünürlük elle seçildiyse korunur, yoksa Kesit seçer.
+  async function exportToTarget(opts) {
+    const { info } = opts;
+    const outDur = opts.segments.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, info.duration) - a), 0) || info.duration;
+    const target = opts.size * (outDur / (info.duration || 1)) * (1 - opts.shrink / 100);
+    const userRes = opts.resize || 0;
     let want = target, r = null, got = 0, lowQuality = false;
     for (let i = 0; i < 3; i++) {
-      const tp = C.targetPlan(info, want, { encoder: nvencOk === false ? 'x264' : 'nvenc' });
+      const tp = C.targetPlan(info, want, {
+        encoder: nvencOk === false ? 'x264' : 'nvenc', withAudio: info.hasAudio && !opts.mute,
+        width: opts.base && opts.base.w, height: opts.base && opts.base.h, duration: outDur, resize: userRes
+      });
       lowQuality = tp.lowQuality;
-      r = await exportVideo({ input, output, info, segments: [[0, info.duration]], quality: 'precise', resize: tp.resize, target: tp.target });
+      r = await exportVideo({ ...opts, shrink: 0, compress: 'high', resize: tp.resize || userRes, target: tp.target });
       if (!r.ok) return r;
-      const st = await invoke('fs_stat', { path: output }).catch(() => null);
+      const st = await invoke('fs_stat', { path: r.output }).catch(() => null);
       got = st && st.size ? st.size : 0;
-      if (!got || got <= target * 1.03) break;
-      if (i === 2) break;
+      // Üstüne kaydedildiyse kaynak artık değişti: yeniden deneme yok
+      if (!got || got <= target * 1.03 || i === 2 || r.overwritten) break;
       emit('export-progress', { p: 0, label: 'Boyut tutmadı, yeniden kodlanıyor' });
       want *= (target / got) * 0.97;
     }
     return { ...r, size: got, target, lowQuality };
+  }
+  // Sağ tık menüsü: tüm video, orijinalin yanına ad_kesit.mp4
+  async function shrinkVideo({ input, info, size, percent }) {
+    const output = await uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + '_kesit', '.mp4');
+    return exportToTarget({ input, output, info, size, shrink: percent, segments: [[0, info.duration]], quality: 'precise' });
   }
 
   // ---- Yakınlaştırma ----
@@ -448,6 +460,7 @@
 
     exportVideo,
     shrinkVideo,
+    exportToTarget,
     sampleBitrate,
     cancelExport: async () => { exportCanceled = true; await kill(exportJob); },
 

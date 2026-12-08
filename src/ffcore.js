@@ -111,17 +111,18 @@
   // En az 480p: daha küçüğe inmek, zaten sıkıştırılmış videoda bitleri korumaktan daha çok bozuyor
   // (0,5 Mb/sn 720p videoda %25 küçültme: 360p VMAF 63, 720p 72).
   const SHORT_SIDES = [2160, 1440, 1080, 720, 540, 480];
-  function targetPlan(info, targetBytes, { encoder = 'nvenc', withAudio = info.hasAudio } = {}) {
-    const D = info.duration || 1;
+  function targetPlan(info, targetBytes, { encoder = 'nvenc', withAudio = info.hasAudio, width, height, duration, resize: fixed = 0 } = {}) {
+    const D = duration || info.duration || 1; // width/height/duration: kırpma ve kesimden sonraki çıktı
     const total = (targetBytes * 8) / D / 1000 * 0.97; // kbps; %3 kap payı
     const ak = !withAudio ? 0 : total > 1500 ? 128 : total > 600 ? 96 : 64;
     const vk = Math.max(80, Math.round(total - ak));
     const minBpp = encoder === 'nvenc' ? 0.035 : 0.06; // HEVC 10 bit daha az bitle idare eder
-    const w = info.width || 1280, h = info.height || 720, fps = Math.min(info.fps || 30, 60);
+    const w = width || info.width || 1280, h = height || info.height || 720, fps = Math.min(info.fps || 30, 60);
     const short = Math.min(w, h);
     const bpp = (side) => (vk * 1000) / (w * h * (side / short) ** 2 * fps);
     let resize = 0;
-    if (bpp(short) < minBpp) {
+    if (fixed) resize = fixed < short ? fixed : 0; // elle seçilen çözünürlük korunur
+    else if (bpp(short) < minBpp) {
       resize = SHORT_SIDES.find((side) => side < short && bpp(side) >= minBpp) || 480;
       if (resize >= short) resize = 0;
     }

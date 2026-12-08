@@ -1154,3 +1154,24 @@ body.dragging .drop-hint { display: flex; }
 .outopt .seg button[aria-checked="true"] { color: var(--accent); font-weight: 600; }
 .outopt .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .outopt-note { margin: 0; padding: 0 var(--s2) 4px; font-size: 11.5px; color: var(--text-3); text-align: center; font-variant-numeric: tabular-nums; }
+
+/* ---------- 33. tur: çıktı ayarları sol üstte, Sesli düğmesinin yanında ---------- */
+.out-wrap { position: relative; display: inline-flex; }
+#btnOut {
+  width: auto; height: 28px; padding: 0 7px; gap: 5px;
+  display: inline-flex; align-items: center;
+  border-radius: 14px; border: 1px solid var(--btn-stroke); border-bottom-color: var(--btn-stroke-bottom);
+  background: var(--btn-bg); color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap;
+}
+#btnOut:hover:not(:disabled) { background: var(--btn-bg-hover); }
+#btnOut svg { width: 15px; height: 15px; flex: none; }
+#btnOut .chev { width: 10px; height: 10px; color: var(--text-2); }
+#btnOut.on { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+#btnOut:disabled { color: var(--text-disabled); background: transparent; }
+#btnOut .out-label { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.out-menu { left: 0; right: auto; top: calc(100% + 6px); width: 300px; padding: 4px; }
+.out-menu:not([hidden]) { animation: out-menu-in .14s ease-out both; }
+@keyframes out-menu-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+/* Dar pencerede yazı gizlenir, yalnız simge kalır (ortadaki süreye binmesin) */
+@media (max-width: 860px) { #btnOut .out-label { max-width: 80px; } }
+@media (max-width: 800px) { #btnOut .out-label { display: none; } }

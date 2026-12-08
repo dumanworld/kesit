@@ -119,7 +119,7 @@
   const state = {
     file: null, info: null, duration: 0, srcExt: '.mp4',
     inT: 0, outT: 0, now: 0, segs: [], cropEdit: false, cutEdit: false, // segs: kalacak parçalar [[başlangıç, bitiş], …], sıralı ve çakışmasız
-    mode: 'keep', quality: 'precise', ratioKey: 'orig', crop: null, mute: false, resize: 0, compress: 'high', // resize: kısa kenar sınırı (0 = orijinal)
+    mode: 'keep', quality: 'precise', ratioKey: 'orig', crop: null, mute: false, resize: 0, compress: 'high', shrink: 0, // shrink: dosyayı yüzde kaç küçült (0 = kapalı); resize: kısa kenar sınırı (0 = orijinal)
     proxy: false, proxyFor: null, loadToken: 0, loadTimer: null,
     drag: null, cropDrag: null, pendingSeek: null, preview: null, raf: null,
     exporting: false
@@ -157,7 +157,7 @@
     const vh = v.videoHeight || (state.info && state.info.height) || 9;
     return { vw, vh, va: vw / vh };
   }
-  const compressed = () => state.compress !== 'high';
+  const compressed = () => state.compress !== 'high' || !!state.shrink;
   function effectiveQuality() {
     return state.crop || state.resize || compressed() || (state.annos && state.annos.length) ? 'precise' : state.quality;
   }
@@ -297,7 +297,7 @@
 
     el.app.dataset.state = 'loaded';
     document.querySelectorAll('.fb-center').forEach((n) => { n.inert = false; });
-    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, $('btnMute'), ...TRANSPORT()]
+    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, $('btnMute'), $('btnOut'), ...TRANSPORT()]
       .forEach((n) => { n.disabled = false; });
     el.tTotal.textContent = fmtTime(r.info.duration);
     $('fHdr').hidden = !r.info.hdr;
@@ -702,13 +702,27 @@
       btn.title = usable ? '' : 'Video zaten bu boyutta ya da daha küçük';
       btn.setAttribute('aria-checked', String(n === (state.resize && short > state.resize + 1 ? state.resize : 0)));
     });
-    document.querySelectorAll('#segQual button').forEach((btn) => btn.setAttribute('aria-checked', String(btn.dataset.v === state.compress)));
+    document.querySelectorAll('#segQual button').forEach((btn) => btn.setAttribute('aria-checked', String(!state.shrink && btn.dataset.v === state.compress)));
+    document.querySelectorAll('#segShrink button').forEach((btn) => btn.setAttribute('aria-checked', String(+btn.dataset.v === state.shrink)));
+    const resOn = state.resize && short > state.resize + 1;
+    const qual = { medium: 'Orta', low: 'Düşük' }[state.compress];
+    $('outLabel').textContent = [resOn ? `${state.resize}p` : '', state.shrink ? `%${state.shrink} küçük` : qual || ''].filter(Boolean).join(' · ') || 'Orijinal';
+    $('btnOut').classList.toggle('on', !!(resOn || compressed()));
     const vf = G.videoFilter({ info: state.info, crop: state.crop, resize: state.resize });
     const busy = measuring();
     // Zaten çok sıkıştırılmış videoda yeniden kodlamak dosyayı büyütür: söyle
     const srcPart = state.fileSize * (outputDuration() / (state.duration || 1));
-    const grows = !busy && compressed() && est > srcPart * 1.05;
-    $('outOptNote').textContent = `${vf.outW}×${vf.outH}${busy ? ' · boyut hesaplanıyor…' : est ? ` · ≈ ${fmtBytes(est)}` : ''}${grows ? ' · Bu video zaten küçük, sıkıştırmak büyütür' : ''}`;
+    const grows = !busy && !state.shrink && compressed() && est > srcPart * 1.05;
+    // Hedef boyutta çözünürlüğü (elle seçilmediyse) Kesit seçer; burada aynı hesapla gösterilir
+    let dims = `${vf.outW}×${vf.outH}`, worse = '';
+    if (state.shrink) {
+      const KC = window.KesitCore;
+      const tp = KC.targetPlan(state.info, est, { encoder: 'nvenc', withAudio: state.info.hasAudio && !state.mute, width: b.outW, height: b.outH, duration: outputDuration(), resize: resOn ? state.resize : 0 });
+      const t = G.videoFilter({ info: state.info, crop: state.crop, resize: tp.resize || state.resize });
+      dims = `${t.outW}×${t.outH}`;
+      if (tp.lowQuality) worse = ' · Video zaten çok sıkıştırılmış, görüntü bozulabilir';
+    }
+    $('outOptNote').textContent = `${dims}${busy ? ' · boyut hesaplanıyor…' : est ? ` · ≈ ${fmtBytes(est)}` : ''}${grows ? ' · Bu video zaten küçük, sıkıştırmak büyütür' : ''}${worse}`;
   }
   function renderSummary() {
     if (!state.info) return;
@@ -737,9 +751,7 @@
     // Açık seçenekler kaydetmeden önce görünür kalsın (menü kapalıyken bile)
     const flags = [];
     if (q === 'fast') flags.push('Hızlı');
-    // Sessiz: sol üstteki Sesli/Sessiz anahtarında görünüyor
-    if (state.resize && vf.outW * vf.outH < baseArea()) flags.push(`${state.resize}p`);
-    if (compressed()) flags.push(state.compress === 'low' ? 'Düşük kalite' : 'Orta kalite');
+    // Ses, çözünürlük, kalite ve dosya boyutu sol üstteki düğmelerde görünüyor
     renderOutOpts(est);
     el.sumFlags.textContent = flags.map((f, i) => (i ? f.toLocaleLowerCase('tr') : f)).join(', ');
     scheduleCommit(); // her düzenleme sonunda geçmişe yazılır (sürüklerken değil)
@@ -1630,7 +1642,7 @@
     return {
       segs: state.segs.map((x) => x.slice()), ratioKey: state.ratioKey,
       crop: state.crop ? { ...state.crop } : null, annos: (state.annos || []).map((a) => ({ ...a })),
-      mute: state.mute, resize: state.resize, compress: state.compress, quality: state.quality
+      mute: state.mute, resize: state.resize, compress: state.compress, shrink: state.shrink, quality: state.quality
     };
   }
   const snapKey = (s) => JSON.stringify({ ...s, annos: s.annos.map((a) => ({ ...a, src: a.src ? `${a.id}:${a.src.length}` : undefined })) });
@@ -1668,7 +1680,7 @@
     Object.assign(state, {
       segs: s.segs.map((x) => x.slice()), ratioKey: s.ratioKey,
       crop: s.crop ? { ...s.crop } : null, annos: s.annos.map((a) => ({ ...a })),
-      mute: s.mute, resize: s.resize, compress: s.compress || 'high', quality: s.quality
+      mute: s.mute, resize: s.resize, compress: s.compress || 'high', shrink: s.shrink || 0, quality: s.quality
     });
     if (!state.annos.some((a) => a.id === state.sel)) state.sel = null;
     el.optMute.checked = state.mute;
@@ -1704,9 +1716,9 @@
   // Ayarlar değişince eski ölçüm geçersiz; yalnız kesim değişince eski ölçüm yeni ölçüm gelene kadar kullanılır.
   const baseKey = () => JSON.stringify([state.file, state.crop, state.resize, state.compress, state.mute, sampleExt()]);
   const sampleKey = () => JSON.stringify([baseKey(), state.segs]);
-  const measuring = () => reencodes() && sample.base !== baseKey();
+  const measuring = () => reencodes() && !state.shrink && sample.base !== baseKey();
   function scheduleSample() {
-    if (!state.info || state.exporting || !reencodes() || sample.key === sampleKey()) return;
+    if (!state.info || state.exporting || !reencodes() || state.shrink || sample.key === sampleKey()) return;
     clearTimeout(sample.timer);
     sample.pending = true;
     sample.timer = setTimeout(async () => {
@@ -1721,6 +1733,7 @@
   }
   function estimateSize() {
     if (!state.info || !state.fileSize || !state.duration) return 0;
+    if (state.shrink) return state.fileSize * (outputDuration() / state.duration) * (1 - state.shrink / 100); // hedef boyut
     if (reencodes() && !measuring() && sample.bps) return sample.bps * outputDuration();
     let est = state.fileSize * (outputDuration() / state.duration);
     if (effectiveQuality() === 'precise' && (state.crop || state.resize)) {
@@ -1804,11 +1817,16 @@
     el.btnCancel.disabled = false;
     el.btnCancel.focus();
     const overlay = await annoPng();
-    const r = await api.exportVideo({
+    const xo = {
       input: file, output, overwrite, info: state.info,
       segments: state.segs.map((x) => x.slice()), quality,
       crop: state.crop, mute: state.mute, resize: state.resize, compress: state.compress, overlay
-    });
+    };
+    let r;
+    if (state.shrink) {
+      const b = G.videoFilter({ info: { ...state.info, hdr: false }, crop: state.crop, resize: 0 });
+      r = await api.exportToTarget({ ...xo, shrink: state.shrink, size: state.fileSize, base: { w: b.outW, h: b.outH } });
+    } else r = await api.exportVideo(xo);
     state.exporting = false;
     el.exportModal.hidden = true;
     setBackgroundInert(false);
@@ -1958,13 +1976,55 @@
     if (!saveMenu.hidden) { e.preventDefault(); e.stopPropagation(); closeSaveMenu(false); }
     else if (!ratioMenu.hidden) { e.preventDefault(); e.stopPropagation(); closeRatioMenu(false); }
   }, true);
+  // Sol üstteki çıktı ayarları (çözünürlük, kalite, dosya boyutu)
+  const outMenu = $('outMenu'), btnOut = $('btnOut');
+  function openOutMenu(focus) {
+    outMenu.hidden = false;
+    btnOut.setAttribute('aria-expanded', 'true');
+    renderSummary();
+    if (focus) { const f = outMenu.querySelector('.seg button[aria-checked="true"]:not(:disabled)'); if (f) f.focus(); }
+  }
+  function closeOutMenu(returnFocus) {
+    if (outMenu.hidden) return;
+    outMenu.hidden = true;
+    btnOut.setAttribute('aria-expanded', 'false');
+    if (returnFocus) btnOut.focus();
+  }
+  btnOut.addEventListener('click', (e) => {
+    if (outMenu.hidden) openOutMenu(e.detail === 0); else closeOutMenu(e.detail === 0);
+    if (e.detail > 0) btnOut.blur();
+  });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.out-wrap')) closeOutMenu(false); });
+  outMenu.addEventListener('keydown', (e) => {
+    const seg = document.activeElement && document.activeElement.closest('.seg');
+    if (seg && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      const bs = [...seg.querySelectorAll('button:not(:disabled)')];
+      const n = bs[bs.indexOf(document.activeElement) + (e.key === 'ArrowRight' ? 1 : -1)];
+      if (n) n.click();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const segs = [...outMenu.querySelectorAll('.seg')];
+      const i = segs.indexOf(seg);
+      const t = segs[(i + (e.key === 'ArrowDown' ? 1 : -1) + segs.length) % segs.length];
+      const f = t && (t.querySelector('button[aria-checked="true"]:not(:disabled)') || t.querySelector('button:not(:disabled)'));
+      if (f) f.focus();
+    } else if (e.key === 'Escape') { e.preventDefault(); closeOutMenu(true); }
+    else if (e.key === 'Tab') closeOutMenu(false);
+    e.stopPropagation();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !outMenu.hidden) { e.preventDefault(); e.stopPropagation(); closeOutMenu(false); }
+  }, true);
   onClick($('btnSaveVersion'), () => { setSaveMode('version'); doExport('version'); });
   onClick($('btnOverwrite'), () => { setSaveMode('overwrite'); doExport(true); });
-  for (const [id, key, conv] of [['segRes', 'resize', Number], ['segQual', 'compress', String]]) {
+  for (const [id, key, conv] of [['segRes', 'resize', Number], ['segQual', 'compress', String], ['segShrink', 'shrink', Number]]) {
     $(id).addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b || b.disabled || !state.info) return;
       state[key] = conv(b.dataset.v);
+      if (key === 'compress') state.shrink = 0; // kalite ile hedef boyut birbirini dışlar
+      if (key === 'shrink' && state.shrink) state.compress = 'high';
       renderAll();
       b.focus();
     });
@@ -2179,7 +2239,7 @@
     el.app.dataset.state = 'empty';
     document.querySelectorAll('.fb-center').forEach((n) => { n.inert = true; });
     el.strip.innerHTML = '';
-    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, el.optMute, el.btnExport, el.btnSaveAs, $('btnSaveMenu'), $('btnCopy'), $('btnMute'), ...TRANSPORT(),
+    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, el.optMute, el.btnExport, el.btnSaveAs, $('btnSaveMenu'), $('btnCopy'), $('btnMute'), $('btnOut'), ...TRANSPORT(),
       ...document.querySelectorAll('.seg button')].forEach((n) => { n.disabled = true; });
     el.inTime.value = el.outTime.value = fmtTime(0);
     el.tNow.textContent = el.tTotal.textContent = fmtTime(0);
