@@ -1125,20 +1125,22 @@ body.dragging .drop-hint { display: flex; }
 .colors-reset { align-self: flex-start; margin-top: 4px; padding: 0 8px; }
 .colors-reset { margin-top: 0; }
 
-/* ---------- 30. tur: saydam pencere (Windows 11 Mica, Fotoğraflar uygulamasındaki gibi) ----------
-   Pencerenin arkasındaki Mica zemini görünsün diye pencere zemini boyanmaz; video alanı ve Kırp/Kes kutusu
-   zeminin üstünde hafif koyu bir katman, düğmeler Fluent'teki gibi yarı saydam. Menüler ve iletişim kutuları opak kalır.
-   Sınıf yalnız Mica gerçekten açıldıysa eklenir (Windows 10'da ve ayar kapalıyken görünüm değişmez). */
+/* ---------- 30. tur: saydam pencere (Windows 11 Acrylic) ----------
+   Pencerenin arkasındaki Acrylic bulanıklığı görünsün ama aşırı gri/soluk durmasın diye body üstünde
+   temanın kendi zemin renginden (--bg) yarı saydam bir tül bulunur; açık temada ferah, koyu temada
+   gerçekten koyu kalır. Menüler ve iletişim kutuları opak kalır. */
 :root.mica {
-  --stage-glass: rgba(0, 0, 0, .045);
+  --glass-bg: color-mix(in srgb, var(--bg) 52%, transparent);
+  --stage-glass: rgba(0, 0, 0, .04);
   --well: var(--stage-glass);
-  --btn-bg: rgba(255, 255, 255, .5); --btn-bg-hover: rgba(255, 255, 255, .65); --btn-bg-press: rgba(255, 255, 255, .35);
+  --btn-bg: rgba(255, 255, 255, .62); --btn-bg-hover: rgba(255, 255, 255, .78); --btn-bg-press: rgba(255, 255, 255, .45);
 }
 :root.mica[data-theme="dark"] {
-  --stage-glass: rgba(0, 0, 0, .22);
-  --btn-bg: rgba(255, 255, 255, .06); --btn-bg-hover: rgba(255, 255, 255, .09); --btn-bg-press: rgba(255, 255, 255, .03);
+  --glass-bg: color-mix(in srgb, var(--bg) 58%, transparent);
+  --stage-glass: rgba(0, 0, 0, .28);
+  --btn-bg: rgba(255, 255, 255, .07); --btn-bg-hover: rgba(255, 255, 255, .11); --btn-bg-press: rgba(255, 255, 255, .04);
 }
-:root.mica body { background: transparent; }
+:root.mica body { background: var(--glass-bg); }
 :root.mica .stage, :root.mica .strip, :root.mica .app[data-state="empty"] .strip { background: var(--stage-glass); }
 /* Kaydet saydam olmaz: asıl işi yapan düğme zeminden ayrışsın */
 :root.mica .save-wrap .btn { --btn-bg: #ffffff; --btn-bg-hover: #f9f9f9; --btn-bg-press: #f3f3f3; --btn-hover: #f6f6f6; }
