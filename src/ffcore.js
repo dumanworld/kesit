@@ -286,8 +286,11 @@
       const download = !!rot || segments.length > 1; // tek parça ve döndürme yoksa kareler kartta kalır
       const scale = `scale_cuda=${sw}:${sh}:interp_algo=bicubic:format=yuv420p`;
       const chain = download ? `${scale},hwdownload,format=yuv420p${rot},setsar=1` : `${scale},setsar=1`;
-      const hwIn = ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', '-noautorotate'];
-      const enc = encodeArgs(withAudio, false, opts.compress, 'nvenc', false) /* p1: kart yolunda p4 darboğaz (41x), p1 73x */.filter((x, i, A) => download || (x !== '-pix_fmt' && A[i - 1] !== '-pix_fmt'));
+      // -display_rotation 0: döndürme etiketi çıktıya taşınmasın (görüntüyü biz çeviriyoruz, oynatıcı ikinci kez çevirmesin)
+      const hwIn = ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', ...(info.rotation ? ['-display_rotation', '0'] : []), '-noautorotate'];
+      const enc = encodeArgs(withAudio, false, opts.compress, 'nvenc', false) /* p1: kart yolunda p4 darboğaz (41x), p1 73x */
+        // p1 + kartta küçültme aynı cq'da dosyayı ~%16 büyütüyor; cq bir artırılınca fark %3'e iniyor (ölçüm: Orta)
+        .map((x, i, A) => (A[i - 1] === '-cq' ? String(+x + 1) : x)).filter((x, i, A) => download || (x !== '-pix_fmt' && A[i - 1] !== '-pix_fmt'));
       const args = ['-y', '-hide_banner'];
       if (segments.length === 1) {
         const [a, b] = segments[0];

@@ -128,6 +128,8 @@ async function t(name, fn) {
     assert(ga.join(' ').includes('scale_cuda=1280:720')); assert(!ga.includes('-pix_fmt')); assert.strictEqual(ga[ga.indexOf('-preset') + 1], 'p1');
     const g2 = F.buildExportPlan({ input: L, output: o('n.mp4'), info: rot, segments: [[0, 2]], quality: 'precise', resize: 720, encoder: 'nvenc', tmpDir: OUT }).steps[0].args.join(' ');
     assert(g2.includes('scale_cuda=1280:720') && g2.includes('hwdownload') && g2.includes('transpose=') && g2.includes('-noautorotate'));
+    assert(g2.includes('-display_rotation 0 -noautorotate'), 'döndürme etiketi çıktıda kalmamalı');
+    assert(!ga.includes('-display_rotation')); assert.strictEqual(ga[ga.indexOf('-cq') + 1], '26');
     assert.notStrictEqual(F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', resize: 720, encoder: 'nvenc', noGpuScale: true, tmpDir: OUT }).quality, 'gpu');
     assert.notStrictEqual(F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', resize: 720, crop: { x: 0, y: 0, w: 0.5, h: 1, ratio: null }, encoder: 'nvenc', tmpDir: OUT }).quality, 'gpu');
     assert(F.nvencFailed('[h264_nvenc @ 0x1] Cannot load nvcuda.dll'));
