@@ -717,7 +717,9 @@
       const t = G.videoFilter({ info: state.info, crop: state.crop, resize: sample.resize });
       dims = `${t.outW}×${t.outH}`;
     }
-    if (compressed() && !busy && !grows && sample.short) worse = ' · Video zaten sıkıştırılmış, daha az küçülecek';
+    const picture = !!(state.crop || state.resize || state.annos.length);
+    if (compressed() && !busy && sample.keep && !picture) worse = ' · Video zaten sıkıştırılmış, orijinal kalitede kaydedilecek';
+    else if (compressed() && !busy && !grows && sample.short) worse = ' · Video zaten sıkıştırılmış, daha az küçülecek';
     $('outOptNote').textContent = `${dims}${busy ? ' · boyut hesaplanıyor…' : est ? ` · ≈ ${fmtBytes(est)}` : ''}${grows ? ' · Bu video zaten küçük, sıkıştırmak büyütür' : ''}${worse}`;
   }
   function renderSummary() {
@@ -1729,11 +1731,14 @@
       sample.bps = r && (r.ok || r.cq) ? r.bps || 0 : 0; // ölçülemedi: kaba tahminde kal
       sample.resize = r && r.resize ? r.resize : 0;
       sample.short = !!(r && r.short);
+      sample.keep = !!(r && r.keep);
       renderSummary();
     }, 450);
   }
   function estimateSize() {
     if (!state.info || !state.fileSize || !state.duration) return 0;
+    const picture = !!(state.crop || state.resize || state.annos.length);
+    if (compressed() && !measuring() && sample.keep && !picture) return state.fileSize * (outputDuration() / state.duration); // orijinal kalitede kalır
     if (reencodes() && !measuring() && sample.bps) return sample.bps * outputDuration();
     let est = state.fileSize * (outputDuration() / state.duration);
     if (effectiveQuality() === 'precise' && (state.crop || state.resize)) {
@@ -2178,7 +2183,7 @@
     restoreFocusAfterSave();
     if (r.ok) {
       const name = r.output.split(/[\\/]/).pop();
-      toast(`Kaydedildi: ${name} · ${fmtBytes(before)} → ${fmtBytes(r.size)}${r.short ? ' · Video zaten sıkıştırılmıştı, daha az küçüldü' : ''}`, 'ok', [
+      toast(`Kaydedildi: ${name} · ${fmtBytes(before)} → ${fmtBytes(r.size)}${r.kept ? ' · Video zaten sıkıştırılmıştı, orijinal kalitede kaydedildi' : r.short ? ' · Video zaten sıkıştırılmıştı, daha az küçüldü' : ''}`, 'ok', [
         { label: 'Klasörde göster', fn: () => api.showInFolder(r.output) },
         { label: 'Aç', fn: () => api.openPath(r.output) }
       ], 15000);

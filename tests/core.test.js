@@ -151,7 +151,7 @@ async function t(name, fn) {
     const a = F.buildExportPlan({ input: L, output: o('lv.mp4'), info: land, segments: [[0, 2]], quality: 'precise', level: 'low', cq: 37, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
     assert(a.includes('hevc_nvenc') && a[a.indexOf('-cq') + 1] === '37' && a[a.indexOf('-b:a') + 1] === '128k');
     const h = F.buildExportPlan({ input: L, output: o('lv.m4v'), info: land, segments: [[0, 2]], quality: 'precise', level: 'low', cq: 37, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
-    assert(h.includes('h264_nvenc') && h[h.indexOf('-cq') + 1] === '33', 'm4v: H.264, cq − 4');
+    assert(h.includes('h264_nvenc') && h[h.indexOf('-cq') + 1] === '35', 'm4v: H.264, cq − 2');
     const x = F.buildExportPlan({ input: L, output: o('lv.mp4'), info: land, segments: [[0, 2]], quality: 'precise', level: 'medium', cq: 34, encoder: 'x264', tmpDir: OUT }).steps[0].args;
     assert.strictEqual(x[x.indexOf('-crf') + 1], '23');
     assert(!F.smartCutEligible({ info: land, output: o('lv.mp4'), level: 'high', canRotate: true }));

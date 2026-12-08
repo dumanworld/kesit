@@ -313,11 +313,7 @@
     // Kırpılan ya da elle küçültülen videoda hedef de piksel payıyla iner (aşama yine benzer kalite demek)
     const pf = Math.min(1, (manual.outW * manual.outH) / ((info.width * info.height) || 1)) ** 0.75;
     const target = (o.size || 0) * (outDur / D) * L.ratio * pf;
-    const encoder = nvencOk === false ? 'x264' : 'nvenc';
-    let resize = o.resize || 0;
-    if (L.scale && !resize && target > 0) {
-      resize = C.targetPlan(info, target, { encoder, withAudio: info.hasAudio && !o.mute, width: base.outW, height: base.outH, duration: outDur }).resize;
-    }
+    const resize = o.resize || 0; // çözünürlük kendiliğinden düşürülmez (ölçümde çoğu videoda daha kötüydü)
     const sample = (cq) => sampleBitrate({ input: o.input, info, segments: kept, crop: o.crop, resize, mute: o.mute, ext: o.ext, level: o.level, cq });
     let cq = L.start, bps = 0;
     const r0 = await sample(cq);
@@ -333,7 +329,10 @@
         else bps *= (1 - 0.11) ** (next - L.start);
       }
     }
-    const val = { cq, resize, bps, target, short: !!bps && bps * outDur > target * 1.3 };
+    // keep: video zaten sıkıştırılmış, en düşük kalitede bile kaynağın ~%95'inden küçük çıkmıyor.
+    // Görüntüye dokunulmadıysa yeniden kodlanmaz (orijinal kalitede kaydedilir); dokunulduysa yine kodlanır.
+    const srcShare = target / L.ratio;
+    const val = { cq, resize, bps, target, short: !!bps && bps * outDur > target * 1.3, keep: !!bps && bps * outDur > srcShare * 0.95 };
     levelCache = { key, val };
     return val;
   }
@@ -342,10 +341,14 @@
     emit('export-progress', { p: 0, label: 'Kalite ayarlanıyor' });
     const lv = await resolveLevel({ ...opts, ext: P.extname(opts.overwrite ? opts.input : opts.output).toLowerCase() || '.mp4' });
     const L = C.LEVELS[opts.level];
-    const r = await exportVideo({ ...opts, compress: 'high', level: opts.level, cq: lv && !lv.stale ? lv.cq : L.start, resize: lv && !lv.stale ? lv.resize : (opts.resize || 0) });
+    const ok = lv && !lv.stale;
+    const kept = ok && lv.keep && !opts.crop && !opts.resize && !opts.overlay;
+    const r = kept
+      ? await exportVideo({ ...opts, compress: 'high', level: null }) // akıllı kesim / kopya: kalite kaybı yok
+      : await exportVideo({ ...opts, compress: 'high', level: opts.level, cq: ok ? lv.cq : L.start, resize: opts.resize || 0 });
     if (!r.ok) return r;
     const st = await invoke('fs_stat', { path: r.output }).catch(() => null);
-    return { ...r, size: st && st.size ? st.size : 0, short: !!(lv && lv.short) };
+    return { ...r, size: st && st.size ? st.size : 0, short: !!(ok && lv.short), kept };
   }
   // Sağ tık menüsü: tüm video, orijinalin yanına ad_kesit.mp4
   async function shrinkVideo({ input, info, size, level }) {

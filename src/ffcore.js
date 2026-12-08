@@ -94,15 +94,17 @@
   // Önce kalite: her aşamanın bir H.265 cq aralığı var. Kesit 3 kısa örnekle boyutu ölçer ve cq'yu aşamanın
   // yaklaşık hedefine (kaynağın ~%80/60/40/20'si) doğru kaydırır; aralığın dışına çıkmaz. Şişkin videoda hedefin
   // altında kalır (kalite düşmez), zaten sıkıştırılmış videoda hedefe varamaz (görüntü bozulmaz, daha az küçülür).
-  // scale: bit çok azsa çözünürlük düşebilir (en az 480p). ab: ses bit hızı.
-  // cq: H.265 10 bit (NVENC). H.264 NVENC'te aynı boyut için cq − 4, x264'te crf = cq − 11 (ölçümle).
+  // Aralıklar Kaan'ın bilgisayarında 6 videoda VMAF ile ölçüldü (2026-12-08). Normal videoda kalan boyut / VMAF:
+  // Yüksek ~%77/97, Orta ~%59/95, Düşük ~%39/92, Çok düşük ~%23/80; şişkin telefon videosu %38→%12 (VMAF 99→94).
+  // Çözünürlük kendiliğinden düşürülmez: aynı boyutta çoğu videoda 2–32 VMAF puanı daha kötüydü (elle seçilebilir).
+  // ab: ses bit hızı. cq: H.265 10 bit (NVENC). H.264 NVENC'te aynı kalite için cq − 2; x264'te crf = cq − 11 (ölçülmedi).
   const LEVELS = {
     high: { ratio: 0.8, lo: 26, hi: 32, start: 29, ab: '192k' },
-    medium: { ratio: 0.6, lo: 30, hi: 36, start: 33, ab: '160k' },
-    low: { ratio: 0.4, lo: 33, hi: 39, start: 36, ab: '128k', scale: true },
-    vlow: { ratio: 0.2, lo: 36, hi: 43, start: 40, ab: '96k', scale: true }
+    medium: { ratio: 0.6, lo: 29, hi: 35, start: 32, ab: '160k' },
+    low: { ratio: 0.4, lo: 32, hi: 38, start: 35, ab: '128k' },
+    vlow: { ratio: 0.2, lo: 35, hi: 42, start: 38, ab: '96k' }
   };
-  const CQ_STEP = 0.11; // cq bir artınca boyut yaklaşık %11 küçülür (H.265 p1)
+  const CQ_STEP = 0.111; // cq bir artınca boyut ~%11 küçülür (medyan; H.265 −%11,1, H.264 −%11,5)
   // Ölçülen boyuttan (start cq'da) hedefe varmak için cq
   function levelCq(level, measuredBytes, targetBytes) {
     const L = LEVELS[level];
@@ -117,7 +119,7 @@
     const a = hevc
       ? ['-c:v', 'hevc_nvenc', '-tag:v', 'hvc1', '-preset', 'p1', '-rc', 'vbr', '-cq', String(cq), '-b:v', '0', '-pix_fmt', 'p010le']
       : encoder === 'nvenc'
-        ? ['-c:v', 'h264_nvenc', '-preset', scaled ? 'p4' : 'p1', '-rc', 'vbr', '-cq', String(cq - 4), '-b:v', '0', '-pix_fmt', 'yuv420p']
+        ? ['-c:v', 'h264_nvenc', '-preset', scaled ? 'p4' : 'p1', '-rc', 'vbr', '-cq', String(cq - 2), '-b:v', '0', '-pix_fmt', 'yuv420p']
         : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(Math.max(16, cq - 11)), '-pix_fmt', 'yuv420p'];
     if (hdr) a.push('-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709');
     if (withAudio) a.push('-c:a', 'aac', '-b:a', L.ab); else a.push('-an');
