@@ -79,14 +79,19 @@
 
   // Kalite (sıkıştırma): yüksek = görünür kayıp yok; orta ve düşük dosyayı belirgin küçültür.
   // cq: NVIDIA kodlayıcıda (NVENC) aynı görüntü kalitesini ve dosya boyutunu veren karşılık (RTX 5070'te SSIM ile ölçüldü).
-  const COMPRESS = { high: { crf: 18, cq: 25, ab: '192k' }, medium: { crf: 23, cq: 30, ab: '160k' }, low: { crf: 28, cq: 35, ab: '128k' } };
+  const COMPRESS = { high: { crf: 18, cq: 25, ab: '192k' }, medium: { crf: 23, cq: 30, ab: '160k' }, low: { crf: 28, cq: 35, ab: '96k' } };
   // encoder: 'x264' (işlemci, her yerde çalışır) | 'nvenc' (NVIDIA ekran kartı, ölçümde yaklaşık 1,5 kat hızlı)
   // scaled: küçültme varsa p4 (p1 orada hızlandırmıyor, dosyayı büyütüyor); orijinal boyutta p1 (ölçümde 20x → 34x, boyut ve kalite aynı).
+  // Orta ve Düşük, NVIDIA kartta H.265 (HEVC) ile kodlanır: aynı görüntüde H.264'ten belirgin küçük. Hepsinde uyarlamalı
+  // nicemleme (AQ), ileri bakış ve referans B kareleri açık: göz için önemsiz yerlerden bit alınıp önemli yerlere verilir.
+  const NVENC_TUNE = ['-tune', 'hq', '-spatial-aq', '1', '-temporal-aq', '1', '-rc-lookahead', '20', '-bf', '3', '-b_ref_mode', 'middle'];
   function encodeArgs(withAudio, hdr, compress, encoder, scaled) {
     const c = COMPRESS[compress] || COMPRESS.high;
+    const small = !!compress && compress !== 'high';
     const a = encoder === 'nvenc'
-      ? ['-c:v', 'h264_nvenc', '-preset', scaled ? 'p4' : 'p1', '-rc', 'vbr', '-cq', String(c.cq), '-b:v', '0', '-pix_fmt', 'yuv420p']
-      : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(c.crf), '-pix_fmt', 'yuv420p'];
+      ? [...(small ? ['-c:v', 'hevc_nvenc', '-tag:v', 'hvc1'] : ['-c:v', 'h264_nvenc']), '-preset', scaled ? 'p4' : 'p1',
+        '-rc', 'vbr', '-cq', String(c.cq), '-b:v', '0', ...NVENC_TUNE, '-pix_fmt', 'yuv420p']
+      : ['-c:v', 'libx264', '-preset', small ? 'medium' : 'veryfast', '-crf', String(c.crf), '-pix_fmt', 'yuv420p'];
     if (hdr) a.push('-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709');
     if (withAudio) a.push('-c:a', 'aac', '-b:a', c.ab); else a.push('-an');
     a.push('-movflags', '+faststart');

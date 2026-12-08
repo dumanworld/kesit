@@ -202,7 +202,7 @@
     try {
       // NVIDIA kartı ya da sürücüsü yoksa aynı kaydı işlemciyle (x264) baştan yap ve bu oturumda bir daha deneme.
       const runWithFallback = async () => {
-        const usesNvenc = plan.steps.some((st) => st.args.includes('h264_nvenc'));
+        const usesNvenc = plan.steps.some((st) => st.args.some((x) => /_nvenc$/.test(x)));
         try {
           await runPlan();
           if (usesNvenc) nvencOk = true;

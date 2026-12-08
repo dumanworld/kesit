@@ -56,7 +56,7 @@ cd ffmpeg
   --disable-everything --disable-autodetect --enable-w32threads --disable-doc --disable-debug \
   --disable-ffprobe --disable-ffplay --enable-ffmpeg --disable-network \
   --enable-decoder=h264,hevc,prores,mpeg4,mpeg2video,mpeg1video,vp8,vp9,mjpeg,png,dnxhd,h263,vc1,wmv1,wmv2,wmv3,msmpeg4v3,flv,dvvideo,aac,aac_latm,mp3float,mp2float,mp3,mp2,ac3,eac3,opus,vorbis,flac,alac,wmav1,wmav2,dca,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_u8,pcm_alaw,pcm_mulaw \
-  --enable-encoder=libx264,h264_nvenc,aac,png,mjpeg \
+  --enable-encoder=libx264,h264_nvenc,hevc_nvenc,aac,png,mjpeg \
   --enable-hwaccel=h264_nvdec,hevc_nvdec,vp9_nvdec,mpeg2_nvdec,mpeg4_nvdec,vc1_nvdec \
   --enable-demuxer=mov,matroska,avi,mpegts,mpegps,mpegvideo,flv,asf,mp3,wav,concat,h264,hevc,image2,png_pipe \
   --enable-muxer=mp4,mov,ipod,tgp,matroska,webm,avi,mpegts,flv,asf,mpeg1system,mpeg2vob,image2,image2pipe,null,framecrc \
