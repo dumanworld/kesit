@@ -274,6 +274,41 @@
         return { steps, tmpFiles, outDuration, outW, outH, quality: 'smart', expectedFrames: sc.expectedFrames };
       }
     }
+    // Küçültürken her şey ekran kartında: çözme (NVDEC) → küçültme (scale_cuda) → kodlama (NVENC).
+    // Ölçüm (RTX 5070, 1080p → 720p): 41x → yaklaşık 73x. Kırpma, çizim ve HDR dönüşümü işlemcide kalır.
+    const gpuScale = quality === 'precise' && opts.encoder === 'nvenc' && scaled && !opts.crop && !opts.overlay && !info.hdr &&
+      /^(h264|hevc|vp9|mpeg2video|mpeg4)$/.test(info.videoCodec) && segments.length <= 8 && !opts.noGpuScale;
+    if (gpuScale) {
+      const swap = info.rotation === 90 || info.rotation === 270;
+      // Döndürülmüş videoda kart kodlanmış (yatay) kareyi küçültür; çevirme küçük karede işlemcide yapılır.
+      const sw = swap ? outH : outW, sh = swap ? outW : outH;
+      const rot = { 90: ',transpose=1', 270: ',transpose=2', 180: ',hflip,vflip' }[info.rotation] || '';
+      const download = !!rot || segments.length > 1; // tek parça ve döndürme yoksa kareler kartta kalır
+      const scale = `scale_cuda=${sw}:${sh}:interp_algo=bicubic:format=yuv420p`;
+      const chain = download ? `${scale},hwdownload,format=yuv420p${rot},setsar=1` : `${scale},setsar=1`;
+      const hwIn = ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', '-noautorotate'];
+      const enc = encodeArgs(withAudio, false, opts.compress, 'nvenc', false) /* p1: kart yolunda p4 darboğaz (41x), p1 73x */.filter((x, i, A) => download || (x !== '-pix_fmt' && A[i - 1] !== '-pix_fmt'));
+      const args = ['-y', '-hide_banner'];
+      if (segments.length === 1) {
+        const [a, b] = segments[0];
+        args.push(...hwIn, '-ss', fmt(a), '-i', input, '-t', fmt(b - a), '-map', '0:v:0', ...mapA, '-vf', chain);
+      } else {
+        const n = segments.length;
+        for (const [a, b] of segments) { args.push(...hwIn); if (a > 0) args.push('-ss', fmt(a)); args.push('-t', fmt(b - a), '-i', input); }
+        let fc = '', ins = '';
+        for (let i = 0; i < n; i++) {
+          fc += `[${i}:v:0]${chain},setpts=PTS-STARTPTS[v${i}];`;
+          if (withAudio) fc += `[${i}:a:0]asetpts=PTS-STARTPTS[a${i}];`;
+          ins += withAudio ? `[v${i}][a${i}]` : `[v${i}]`;
+        }
+        fc += withAudio ? `${ins}concat=n=${n}:v=1:a=1[v][a]` : `${ins}concat=n=${n}:v=1:a=0[v]`;
+        args.push('-filter_complex', fc, '-map', '[v]');
+        if (withAudio) args.push('-map', '[a]');
+      }
+      args.push(...enc, ...PROGRESS, output);
+      steps.push({ args, duration: outDuration, label: 'Kodlanıyor' });
+      return { steps, tmpFiles, outDuration, outW, outH, quality: 'gpu' };
+    }
     if (quality === 'precise') {
       // NVIDIA kartı kullanılırken video da kartta çözülür (NVDEC), kareler işlemciye alınıp filtrelenir.
       // Kart bu kodeki çözemiyorsa ffmpeg kendiliğinden işlemciye geçer.

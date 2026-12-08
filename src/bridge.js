@@ -206,7 +206,7 @@
           await runPlan();
           if (usesNvenc) nvencOk = true;
         } catch (e) {
-          if (!usesNvenc || exportCanceled || (e && e.killed) || !C.nvencFailed(e && e.stderr)) throw e;
+          if (plan.quality === 'gpu' || !usesNvenc || exportCanceled || (e && e.killed) || !C.nvencFailed(e && e.stderr)) throw e; // kart yolu dışarıda normal NVENC yoluna döner
           if (!nvencOk) nvencOk = false; // daha önce çalıştıysa yalnız bu kayıt için (ör. kartın kabul etmediği boyut) işlemciye geç
           await remove(opts.output);
           plan = C.buildExportPlan({ ...opts, tmpDir, encoder: 'x264' });
@@ -223,10 +223,10 @@
           if (!got || Math.abs(got.pts.length - plan.expectedFrames) > 2 * plan.steps.length) throw new Error('akıllı kesim denetimi');
         }
       } catch (e) {
-        // Akıllı kesim bu dosyada olmadıysa videonun tamamını kodlayarak baştan yap.
-        if (plan.quality !== 'smart' || exportCanceled || (e && e.killed)) throw e;
+        // Akıllı kesim ya da tamamen kartta küçültme bu dosyada olmadıysa normal yoldan baştan yap.
+        if (!['smart', 'gpu'].includes(plan.quality) || exportCanceled || (e && e.killed)) throw e;
         await remove(opts.output);
-        opts = { ...opts, packets: null };
+        opts = { ...opts, packets: null, noGpuScale: true };
         plan = C.buildExportPlan({ ...opts, tmpDir, encoder: nvencOk === false ? 'x264' : 'nvenc' });
         await runWithFallback();
       }
