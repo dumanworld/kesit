@@ -195,6 +195,13 @@ async function t(name, fn) {
   await t('HDR\'de kırmızı soluklaşmıyor', () => { assert(isRed(pixel(o('ov3.mp4'), 960, 540)), String(pixel(o('ov3.mp4'), 960, 540))); });
   await run('bindirme + döndürülmüş video', { input: path.join(M, 'rot.mp4'), output: o('ov4.mp4'), info: rot, start: 0, end: 2, mode: 'keep', quality: 'precise', overlay: path.join(M, 'overlay-rot.png') }, { dur: 2, w: 1080, h: 1920 });
   await t('döndürülmüş videoda kutu dik karede doğru yerde', () => { assert(isRed(pixel(o('ov4.mp4'), 540, 960))); });
+  await run('döndürülmüş: iki parça birleşir (dik kalır)', { input: path.join(M, 'rot.mp4'), output: o('r2.mp4'), info: rot, segments: [[0, 1], [2, 3]], quality: 'precise' }, { dur: 2, w: 1080, h: 1920 });
+  await t('yeniden kodlanan döndürülmüş videoda döndürme etiketi kalmaz (oynatıcı ikinci kez çevirmesin)', () => {
+    for (const f of ['e.mp4', 'ov4.mp4', 'r2.mp4']) {
+      const side = ffprobe(o(f)).side || [];
+      assert(!side.some((d) => d.rotation && Math.abs(d.rotation) % 360), `${f}: ${JSON.stringify(side)}`);
+    }
+  });
   await t('kare: bindirmeli PNG', async () => {
     const out = o('kare-ov.png');
     await F.run(FF, F.frameArgs({ input: L, time: 1, info: land, crop: null, output: out, overlay: OV }));
