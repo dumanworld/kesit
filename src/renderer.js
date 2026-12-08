@@ -704,7 +704,8 @@
     });
     document.querySelectorAll('#segQual button').forEach((btn) => btn.setAttribute('aria-checked', String(btn.dataset.v === state.compress)));
     const vf = G.videoFilter({ info: state.info, crop: state.crop, resize: state.resize });
-    $('outOptNote').textContent = `${vf.outW}×${vf.outH}${est ? ` · ≈ ${fmtBytes(est)}` : ''}`;
+    const busy = reencodes() && sample.key !== sampleKey();
+    $('outOptNote').textContent = `${vf.outW}×${vf.outH}${busy ? ' · boyut hesaplanıyor…' : est ? ` · ≈ ${fmtBytes(est)}` : ''}`;
   }
   function renderSummary() {
     if (!state.info) return;
@@ -721,9 +722,11 @@
     el.btnSaveAs.disabled = dur < 0.05;
     $('btnSaveMenu').disabled = dur < 0.05;
     $('btnSaveVersion').disabled = $('btnOverwrite').disabled = dur < 0.05 || !edits;
+    scheduleSample();
     const est = estimateSize();
+    const measuring = reencodes() && sample.key !== sampleKey();
     const tooBig = est > CLIP_MAX;
-    $('sumBytes').textContent = est ? `≈ ${fmtBytes(est)}` : '';
+    $('sumBytes').textContent = measuring ? 'boyut hesaplanıyor…' : est ? `≈ ${fmtBytes(est)}` : '';
     $('btnCopy').disabled = dur < 0.05 || tooBig;
     $('btnCopy').title = tooBig
       ? `Panoya kopyalamak için çok büyük (≈ ${fmtBytes(est)}). Kısalt ya da küçült`
@@ -1688,16 +1691,34 @@
   }
 
   // ---------- Panoya kopyalama için boyut tahmini ----------
-  // Kaynağın bit hızı üzerinden kaba bir tahmin: süre ve (kırpma/küçültmede) piksel oranıyla ölçeklenir.
+  // Tahmini boyut. Yeniden kodlanacaksa seçili ayarlarla videonun üç yerinden kısa örnekler kodlanıp ölçülür
+  // (bridge.sampleBitrate); ölçüm gelene kadar kaynağın bit hızından kaba bir tahmin gösterilir.
   const CLIP_MAX = 500 * 1024 * 1024;
+  const sample = { key: null, bps: 0, timer: null, pending: false };
+  const reencodes = () => effectiveQuality() === 'precise' && !!(state.crop || state.resize || compressed() || state.annos.length);
+  const sampleKey = () => JSON.stringify([state.file, state.crop, state.resize, state.compress, state.mute]);
+  function scheduleSample() {
+    if (!state.info || state.exporting || !reencodes() || sample.key === sampleKey()) return;
+    clearTimeout(sample.timer);
+    sample.pending = true;
+    sample.timer = setTimeout(async () => {
+      const key = sampleKey();
+      const r = await api.sampleBitrate({ input: state.file, info: state.info, crop: state.crop, resize: state.resize, compress: state.compress, mute: state.mute });
+      if (key !== sampleKey()) return; // ayar bu arada değişti; yeni ölçüm sırada
+      sample.pending = false;
+      if (r && r.ok) { sample.key = key; sample.bps = r.bps; }
+      else sample.key = key; // ölçülemedi: kaba tahminde kal
+      renderSummary();
+    }, 450);
+  }
   function estimateSize() {
     if (!state.info || !state.fileSize || !state.duration) return 0;
+    if (reencodes() && sample.key === sampleKey() && sample.bps) return sample.bps * outputDuration();
     let est = state.fileSize * (outputDuration() / state.duration);
     if (effectiveQuality() === 'precise' && (state.crop || state.resize)) {
       const vf = G.videoFilter({ info: state.info, crop: state.crop, resize: state.resize });
       est *= Math.min(1, (vf.outW * vf.outH) / (state.info.width * state.info.height || 1));
     }
-    // Kabaca: CRF her 6 adımda bit hızı yarıya iner (18 → 23 ≈ %55, 18 → 28 ≈ %30)
     est *= { high: 1, medium: 0.55, low: 0.3 }[state.compress] || 1;
     return est;
   }

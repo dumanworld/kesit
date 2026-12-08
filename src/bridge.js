@@ -162,6 +162,7 @@
     } else if (P.same(opts.output, opts.input)) {
       return { ok: false, error: 'Farklı kaydette kaynak dosya seçilemez. Üzerine yazmak için Kaydet\'i kullan.' };
     }
+    sampleSeq++; kill(sampleJob); // boyut ölçümü kaydı yavaşlatmasın
     const tmpDir = await mkdtemp('is-');
     exportCanceled = false;
     let plan;
@@ -248,6 +249,37 @@
     } finally {
       exportJob = 0;
       invoke('fs_remove_dir', { path: tmpDir }).catch(() => {});
+    }
+  }
+
+  // ---- Tahmini boyut: seçili ayarlarla videonun üç yerinden 2'şer saniye gerçekten kodlanır ----
+  // Kaynağın bit hızından tahmin, kalite düşünce hiç tutmuyordu; kodlayıcının bu videoda ne yaptığını ölçmek gerekiyor.
+  let sampleJob = 0, sampleSeq = 0;
+  async function sampleBitrate(o) {
+    const seq = ++sampleSeq;
+    await kill(sampleJob);
+    const D = o.info.duration;
+    const segs = D <= 8 ? [[0, D]] : [0.25, 0.5, 0.75].map((f) => [D * f - 1, D * f + 1]);
+    const secs = segs.reduce((s, [a, b]) => s + (b - a), 0);
+    const dir = await mkdtemp('olcum-');
+    const out = P.join(dir, 'ornek.mp4');
+    try {
+      const plan = C.buildExportPlan({ input: o.input, output: out, info: o.info, segments: segs, quality: 'precise',
+        crop: o.crop, resize: o.resize, compress: o.compress, mute: o.mute, canRotate: true, noGpuScale: false,
+        encoder: nvencOk === false ? 'x264' : 'nvenc', tmpDir: dir });
+      for (const st of plan.steps) {
+        if (seq !== sampleSeq) return { ok: false, stale: true };
+        if (st.writeFile) await invoke('fs_write_text', { path: st.writeFile.path, text: st.writeFile.content });
+        await run(st.args, { onJob: (j) => { sampleJob = j; } });
+      }
+      const st = await invoke('fs_stat', { path: out });
+      if (!st || !st.size) return { ok: false };
+      return { ok: true, bps: st.size / secs };
+    } catch (e) {
+      return { ok: false };
+    } finally {
+      sampleJob = 0;
+      invoke('fs_remove_dir', { path: dir }).catch(() => {});
     }
   }
 
@@ -380,6 +412,7 @@
       uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + suffix, ext),
 
     exportVideo,
+    sampleBitrate,
     cancelExport: async () => { exportCanceled = true; await kill(exportJob); },
 
     saveFrame: async (opts) => {
