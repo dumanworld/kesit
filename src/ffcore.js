@@ -126,7 +126,7 @@
   function markIdr(packets, idr) {
     if (!packets || !idr) return null;
     const set = new Set(idr.pts.map((t) => Math.round((t + idr.p0) * 1e4)));
-    return { ...packets, key: packets.key.map((k, i) => k && set.has(Math.round((packets.pts[i] + packets.p0) * 1e4))) };
+    return { ...packets, rawKey: packets.key, key: packets.key.map((k, i) => k && set.has(Math.round((packets.pts[i] + packets.p0) * 1e4))) };
   }
   // framecrc çıktısı → { pts: [saniye, kod çözme sırasıyla, ilk kare 0], key: [anahtar kare mi] }
   function parsePackets(text) {
@@ -149,7 +149,8 @@
   // Açık GOP: anahtar kareden sonra çözülüp ondan önce gösterilen kare varsa, o kare bir önceki GOP'a dayanır;
   // gövde anahtar kareden kopyalanınca bu kareler bozulur. Böyle videolarda akıllı kesim kullanılmaz.
   function openGop(packets) {
-    const { pts, key } = packets;
+    const { pts } = packets;
+    const key = packets.rawKey || packets.key; // IDR süzmesinden önceki işaretler
     let k = -1;
     for (let i = 0; i < pts.length; i++) {
       if (key[i]) { k = pts[i]; continue; }
@@ -265,8 +266,13 @@
 
     if (quality === 'precise' && opts.packets && smartCutEligible(opts) && !openGop(opts.packets)) {
       const sc = smartCutSteps(opts, segments, withAudio);
-      steps.push(...sc.steps); tmpFiles.push(...sc.tmpFiles);
-      return { steps, tmpFiles, outDuration, outW, outH, quality: 'smart', expectedFrames: sc.expectedFrames };
+      // Kodlanacak kısım toplamın yarısını aşıyorsa (anahtar kare seyrek ya da yok) akıllı kesim kazandırmaz:
+      // tamamı ekran kartıyla kodlanmak üzere normal yola geçilir.
+      const encoded = sc.steps.filter((st) => st.label === 'Kesim yerleri kodlanıyor').reduce((s, st) => s + st.duration, 0);
+      if (encoded <= outDuration * 0.5) {
+        steps.push(...sc.steps); tmpFiles.push(...sc.tmpFiles);
+        return { steps, tmpFiles, outDuration, outW, outH, quality: 'smart', expectedFrames: sc.expectedFrames };
+      }
     }
     if (quality === 'precise') {
       // NVIDIA kartı kullanılırken video da kartta çözülür (NVDEC), kareler işlemciye alınıp filtrelenir.

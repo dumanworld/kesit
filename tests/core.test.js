@@ -147,6 +147,7 @@ async function t(name, fn) {
       '-g', '60', '-bf', '3', '-x264-params', 'open-gop=1:scenecut=0', '-pix_fmt', 'yuv420p', og]);
     const pk = F.parsePackets(execFileSync(FF, F.packetArgs(og)).toString());
     assert(F.openGop(pk)); assert(!F.openGop(gopPackets));
+    assert(F.openGop(F.markIdr(pk, F.parsePackets(execFileSync(FF, F.idrArgs(og)).toString()))), 'IDR süzmesinden sonra da açık GOP tanınmalı');
     const plan = F.buildExportPlan({ input: og, output: o('x.mp4'), info: { ...gop, duration: 8 }, segments: [[1, 7]], quality: 'precise', packets: pk, tmpDir: OUT });
     assert.notStrictEqual(plan.quality, 'smart');
     const big = ['#tb 0: 1/30'].concat(Array.from({ length: 200000 }, (_, i) => `0, ${i}, ${i}, 1, 100, 0x0${i % 30 ? ', F=0x0' : ''}`)).join('\n');
@@ -159,6 +160,8 @@ async function t(name, fn) {
     const raw = F.parsePackets(execFileSync(FF, F.packetArgs(ir)).toString());
     const pk = F.markIdr(raw, F.parsePackets(execFileSync(FF, F.idrArgs(ir)).toString()));
     assert(pk.key.filter(Boolean).length < raw.key.filter(Boolean).length, 'IDR olmayan anahtar kareler ayıklanmalı');
+    // tek IDR var: kopyalanacak gövde yok, normal yola gider
+    assert.notStrictEqual(F.buildExportPlan({ input: ir, output: o('x.mp4'), info: { ...gop, duration: 12, hasAudio: false }, segments: [[2.5, 10.2]], quality: 'precise', packets: pk, tmpDir: OUT }).quality, 'smart');
     return { input: ir, output: o('ir.mp4'), info: { ...gop, duration: 12, hasAudio: false }, segments: [[2.5, 10.2]], quality: 'precise', packets: pk };
   })(), { dur: 7.7 });
   await t('akıllı kesim: intra-refresh çıktısı hassas kayıtla aynı sayıda kare', async () => {
