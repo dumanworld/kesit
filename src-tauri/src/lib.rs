@@ -297,6 +297,12 @@ fn fs_rename(from: String, to: String) -> Result<(), String> {
     std::fs::rename(&from, &to).map_err(|e| e.to_string())
 }
 
+/// Dosyayı olduğu gibi kopyalar (zaten sıkıştırılmış video yeniden kodlanmadan kaydedilirken).
+#[tauri::command]
+fn fs_copy(from: String, to: String) -> Result<(), String> {
+    std::fs::copy(&from, &to).map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn fs_remove(path: String) -> Result<(), String> {
     match std::fs::remove_file(&path) {
@@ -991,7 +997,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             ff_run, ff_kill, ff_capture,
-            fs_exists, fs_stat, fs_write_base64, fs_write_text, fs_rename, fs_remove, fs_remove_dir, fs_mkdtemp, temp_root,
+            fs_exists, fs_stat, fs_write_base64, fs_write_text, fs_rename, fs_copy, fs_remove, fs_remove_dir, fs_mkdtemp, temp_root,
             trash_item, set_hidden, reveal, open_path, open_url,
             clipboard_target, clipboard_copy_file, classic_menu_get, classic_menu_set, restart_explorer,
             take_pending, pick_video, pick_image, pick_save, update_check, update_install,

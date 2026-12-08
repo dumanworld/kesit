@@ -1837,6 +1837,12 @@
     if (overwrite) {
       // Kaydedilen (ya da değişmeyen) dosyayı yeniden aç.
       await openFile(file);
+      if (r.ok && r.unchanged) {
+        state.level = 'orig';
+        renderAll();
+        toast('Video zaten sıkıştırılmış, orijinal değişmedi');
+        return true;
+      }
       if (r.ok) {
         // Aynı ayarla bir daha kaydetmek videoyu yeniden sıkıştırır (her seferinde yarıya iner): sıfırla
         state.level = 'orig';
@@ -1908,10 +1914,11 @@
       v.removeAttribute('src');
       v.load();
     }
+    await api.stopThumbs(); // film şeridi resimleri dosyayı açık tutmasın
     const r = await api.undoSave();
     await openFile(file);
     if (r.ok) toast('Geri alındı, orijinal dosya yerinde');
-    else toast(`Geri alınamadı. ${r.error}`, 'error');
+    else toast(`Geri alınamadı. ${r.error}`, 'error', r.retry ? [{ label: 'Tekrar dene', primary: true, fn: () => undoSave(file) }] : []);
   }
 
   async function saveFrame() {

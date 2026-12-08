@@ -87,6 +87,7 @@
 
   // ---- Geri alınabilir kaydetme (main.js ile aynı akış) ----
   let pendingBackup = null; // { original, backup }
+  let thumbStop = 0, thumbsRunning = Promise.resolve();
 
   async function commitBackup() {
     const pb = pendingBackup;
@@ -130,7 +131,7 @@
         throw e;
       }
     } catch (e) {
-      return { ok: false, error: C.friendlyError(errObj(e)) };
+      return { ok: false, retry: true, error: C.friendlyError(errObj(e)) }; // yedek duruyor: tekrar denenebilir
     }
     pendingBackup = null;
     await setHidden(pb.original, false);
@@ -343,6 +344,21 @@
     const L = C.LEVELS[opts.level];
     const ok = lv && !lv.stale;
     const kept = ok && lv.keep && !opts.crop && !opts.resize && !opts.overlay;
+    const D = opts.info.duration || 0;
+    const whole = (opts.segments || []).length === 1 && opts.segments[0][0] <= 0.05 && opts.segments[0][1] >= D - 0.05 && !(opts.mute && opts.info.hasAudio);
+    const sameKind = (a, b) => { const k = (x) => (/^\.(mp4|mov|m4v)$/i.test(x) ? 'mov' : x.toLowerCase()); return k(P.extname(a)) === k(P.extname(b)); };
+    if (kept && whole) {
+      // Videonun tamamı kalıyor: dosyayı olduğu gibi kopyala (kopyalama yolu kaynağın düzenleme listesini
+      // uygulamıyordu: başta kesilmiş saniyeler geri geliyordu). Üstüne kaydetmede yapılacak bir şey yok.
+      if (opts.overwrite) return { ok: true, unchanged: true, output: opts.input, size: opts.size, kept: true };
+      if (sameKind(opts.input, opts.output)) {
+        try {
+          await invoke('fs_copy', { from: opts.input, to: opts.output });
+          emit('export-progress', { p: 1, label: 'Bitti' });
+          return { ok: true, output: opts.output, size: opts.size, kept: true };
+        } catch (_) { /* kopyalanamadıysa aşağıdaki yoldan */ }
+      }
+    }
     const r = kept
       ? await exportVideo({ ...opts, compress: 'high', level: null }) // akıllı kesim / kopya: kalite kaybı yok
       : await exportVideo({ ...opts, compress: 'high', level: opts.level, cq: ok ? lv.cq : L.start, resize: opts.resize || 0 });
@@ -440,12 +456,15 @@
     },
 
     // Küçük resimler hazır oldukça onThumb(i, src) ile tek tek verilir; şerit hepsini beklemeden dolar.
+    // Geri almadan önce: küçük resim çıkaran ffmpeg'ler dosyayı açık tutar, Windows yerini değiştirtmez
+    stopThumbs: async () => { thumbStop++; await thumbsRunning.catch(() => {}); },
     thumbs: async ({ file, duration, count, height, onThumb }) => {
+      const stopAt = thumbStop;
       const times = Array.from({ length: count }, (_, i) => Math.min(duration - 0.05, ((i + 0.5) / count) * duration));
       const out = new Array(count).fill(null);
       let next = 0;
       const worker = async () => {
-        while (next < count) {
+        while (next < count && stopAt === thumbStop) {
           const i = next++;
           try {
             const { stdout } = await capture(C.thumbArgs(file, Math.max(0, times[i]), height), { binary: true, timeoutMs: 20000 });
@@ -456,7 +475,9 @@
       };
       // Her ffmpeg tek iş parçacığıyla çalışır; birkaçı aynı anda koşunca toplamda daha çabuk biter.
       const n = Math.max(2, Math.min(6, Math.floor((navigator.hardwareConcurrency || 4) / 2) + 1));
-      await Promise.all(Array.from({ length: n }, worker));
+      const all = Promise.all(Array.from({ length: n }, worker));
+      thumbsRunning = all;
+      await all;
       return out;
     },
 
