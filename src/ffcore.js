@@ -73,10 +73,13 @@
 
   const MOV_LIKE = new Set(['.mp4', '.mov', '.m4v', '.3gp']);
 
-  function encodeArgs(withAudio, hdr) {
-    const a = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p'];
+  // Kalite (sıkıştırma): yüksek = görünür kayıp yok; orta ve düşük dosyayı belirgin küçültür.
+  const COMPRESS = { high: { crf: 18, ab: '192k' }, medium: { crf: 23, ab: '160k' }, low: { crf: 28, ab: '128k' } };
+  function encodeArgs(withAudio, hdr, compress) {
+    const c = COMPRESS[compress] || COMPRESS.high;
+    const a = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(c.crf), '-pix_fmt', 'yuv420p'];
     if (hdr) a.push('-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709');
-    if (withAudio) a.push('-c:a', 'aac', '-b:a', '192k'); else a.push('-an');
+    if (withAudio) a.push('-c:a', 'aac', '-b:a', c.ab); else a.push('-an');
     a.push('-movflags', '+faststart');
     return a;
   }
@@ -93,14 +96,15 @@
 
   // Dışa aktarma planı: sırayla çalıştırılacak ffmpeg adımları.
   // opts: { input, output, info, segments: [[a, b], …] | (start, end, mode: 'keep'|'remove'), quality: 'precise'|'fast',
-  //         crop: null|{x,y,w,h,ratio}, mute, resize, tmpDir }
+  //         crop: null|{x,y,w,h,ratio}, mute, resize: false|true|1080|720|480, compress: 'high'|'medium'|'low', tmpDir }
   function buildExportPlan(opts) {
     const { input, output, info } = opts;
     const D = info.duration;
     const start = Math.max(0, Math.min(opts.start, D));
     const end = Math.max(start, Math.min(opts.end, D));
     const withAudio = info.hasAudio && !opts.mute;
-    const needsEncode = !!opts.crop || !!opts.resize || !!opts.overlay;
+    const compressed = !!opts.compress && opts.compress !== 'high';
+    const needsEncode = !!opts.crop || !!opts.resize || !!opts.overlay || compressed;
     let quality = needsEncode ? 'precise' : opts.quality;
     const { vf, outW, outH } = videoFilter(opts);
     const EPS = 0.05;
@@ -150,7 +154,7 @@
           args.push('-t', fmt(b - a), '-map', '0:v:0', ...mapA);
           if (vf) args.push('-vf', vf);
         }
-        args.push(...encodeArgs(withAudio, info.hdr), ...PROGRESS, output);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress), ...PROGRESS, output);
         steps.push({ args, duration: b - a, label: 'Kodlanıyor' });
       } else {
         // Her parça ayrı bir giriş olarak açılır ve concat ile birleştirilir (2 ya da daha çok parça).
@@ -171,7 +175,7 @@
         fc += opts.overlay ? overlayGraph('[vc]', `[${n}:v]`, opts) : `[vc]${vf || 'null'}[v]`;
         args.push('-filter_complex', fc, '-map', '[v]');
         if (withAudio) args.push('-map', '[a]');
-        args.push(...encodeArgs(withAudio, info.hdr), ...PROGRESS, output);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress), ...PROGRESS, output);
         steps.push({ args, duration: outDuration, label: 'Kodlanıyor' });
       }
     } else {

@@ -96,6 +96,22 @@ async function t(name, fn) {
   await run('hassas: 9:16 kırp + sesi kaldır', { input: L, output: o('c.mp4'), info: land, start: 1, end: 3, mode: 'keep', quality: 'precise', mute: true, crop: { x: 0.3, y: 0, w: 0.31640625, h: 1, ratio: 9 / 16 } }, { dur: 2, w: 608, h: 1080, audio: false });
   await run('hassas: çıkar + 4:5 kırp + 1080 ölçek', { input: L, output: o('d.mp4'), info: land, start: 2, end: 4, mode: 'remove', quality: 'precise', resize: true, crop: { x: 0.2, y: 0, w: 0.46875, h: 1, ratio: 4 / 5 } }, { dur: 8, w: 864, h: 1080, audio: true });
   await run('döndürülmüş: 1:1 kırp + ölçek → 1080x1080', { input: path.join(M, 'rot.mp4'), output: o('e.mp4'), info: rot, start: 0, end: 4, mode: 'keep', quality: 'precise', resize: true, crop: { x: 0, y: 0.2, w: 1, h: 1080 / 1920, ratio: 1 } }, { dur: 4, w: 1080, h: 1080 });
+  await t('çözünürlük: kısa kenar sınırı (720p, 480p), büyütmez', () => {
+    let v = F.videoFilter({ info: land, crop: null, resize: 720 });
+    assert.strictEqual(v.outW, 1280); assert.strictEqual(v.outH, 720);
+    v = F.videoFilter({ info: rot, crop: null, resize: 480 });
+    assert.strictEqual(v.outW, 480); assert.strictEqual(v.outH, 852);
+    v = F.videoFilter({ info: land, crop: null, resize: 1080 });
+    assert.strictEqual(v.outW, 1920); assert(!/scale/.test(v.vf));
+  });
+  await t('kalite: orta ve düşük CRF ile yeniden kodlar', () => {
+    const m = F.buildExportPlan({ input: L, output: o('q.mp4'), info: land, segments: [[0, land.duration]], quality: 'fast', compress: 'medium', tmpDir: OUT });
+    assert.strictEqual(m.quality, 'precise');
+    assert.strictEqual(m.steps[0].args[m.steps[0].args.indexOf('-crf') + 1], '23');
+    const l = F.buildExportPlan({ input: L, output: o('q.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'low', tmpDir: OUT });
+    assert.strictEqual(l.steps[0].args[l.steps[0].args.indexOf('-crf') + 1], '28');
+  });
+  await run('hassas: 720p + düşük kalite', { input: L, output: o('k.mp4'), info: land, start: 1, end: 4, mode: 'keep', quality: 'precise', resize: 720, compress: 'low' }, { dur: 3, w: 1280, h: 720, audio: true });
   await run('HEVC kaynak: hassas tut', { input: path.join(M, 'hevc.mp4'), output: o('f.mp4'), info: hevc, start: 1, end: 3, mode: 'keep', quality: 'precise' }, { dur: 2, codec: 'h264' });
   await run('ProRes + Türkçe/tırnaklı ad: hassas', { input: tr, output: o("çıktı 'özel' #1.mp4"), info: prores, start: 0.5, end: 2.5, mode: 'keep', quality: 'precise' }, { dur: 2, w: 640 });
   await run('sessiz kaynak: çıkar', { input: path.join(M, 'noaudio.mp4'), output: o('g.mp4'), info: noa, start: 1, end: 2, mode: 'remove', quality: 'precise' }, { dur: 4, audio: false });

@@ -119,7 +119,7 @@
   const state = {
     file: null, info: null, duration: 0, srcExt: '.mp4',
     inT: 0, outT: 0, now: 0, segs: [], cropEdit: false, cutEdit: false, // segs: kalacak parçalar [[başlangıç, bitiş], …], sıralı ve çakışmasız
-    mode: 'keep', quality: 'precise', ratioKey: 'orig', crop: null, mute: false, resize: false,
+    mode: 'keep', quality: 'precise', ratioKey: 'orig', crop: null, mute: false, resize: 0, compress: 'high', // resize: kısa kenar sınırı (0 = orijinal)
     proxy: false, proxyFor: null, loadToken: 0, loadTimer: null,
     drag: null, cropDrag: null, pendingSeek: null, preview: null, raf: null,
     exporting: false
@@ -157,8 +157,9 @@
     const vh = v.videoHeight || (state.info && state.info.height) || 9;
     return { vw, vh, va: vw / vh };
   }
+  const compressed = () => state.compress !== 'high';
   function effectiveQuality() {
-    return state.crop || state.resize || (state.annos && state.annos.length) ? 'precise' : state.quality;
+    return state.crop || state.resize || compressed() || (state.annos && state.annos.length) ? 'precise' : state.quality;
   }
   // Kaydet'in yapacak bir işi var mı? (değişmemiş dosyayı yeniden kodlayıp üzerine yazmasın)
   function hasEdits() {
@@ -166,7 +167,7 @@
     const half = 0.5 / fps();
     const sg = state.segs;
     const trimmed = !(sg.length === 1 && sg[0][0] <= half && sg[0][1] >= state.duration - half);
-    return trimmed || !!state.crop || state.resize || state.annos.length > 0 || (state.mute && state.info.hasAudio);
+    return trimmed || !!state.crop || !!state.resize || compressed() || state.annos.length > 0 || (state.mute && state.info.hasAudio);
   }
   function outputDuration() {
     return state.segs.reduce((s, [a, b]) => s + (b - a), 0);
@@ -685,6 +686,26 @@
     Object.entries(SAVE_MODES).forEach(([k, m]) => $(m.item).classList.toggle('current', k === saveMode));
   }
   renderSaveMode();
+  // Kaydet menüsündeki çözünürlük ve kalite seçimi
+  function baseArea() {
+    const b = G.videoFilter({ info: { ...state.info, hdr: false }, crop: state.crop, resize: 0 });
+    return b.outW * b.outH;
+  }
+  function renderOutOpts(est) {
+    const b = G.videoFilter({ info: { ...state.info, hdr: false }, crop: state.crop, resize: 0 });
+    const ratio = state.crop && state.crop.ratio ? state.crop.ratio : (b.outW * (state.info.sar || 1)) / b.outH;
+    const short = Math.min(b.outH * ratio, b.outH);
+    document.querySelectorAll('#segRes button').forEach((btn) => {
+      const n = +btn.dataset.v;
+      const usable = !n || short > n + 1; // yalnız küçültür; büyütmez
+      btn.disabled = !usable;
+      btn.title = usable ? '' : 'Video zaten bu boyutta ya da daha küçük';
+      btn.setAttribute('aria-checked', String(n === (state.resize && short > state.resize + 1 ? state.resize : 0)));
+    });
+    document.querySelectorAll('#segQual button').forEach((btn) => btn.setAttribute('aria-checked', String(btn.dataset.v === state.compress)));
+    const vf = G.videoFilter({ info: state.info, crop: state.crop, resize: state.resize });
+    $('outOptNote').textContent = `${vf.outW}×${vf.outH}${est ? ` · ≈ ${fmtBytes(est)}` : ''}`;
+  }
   function renderSummary() {
     if (!state.info) return;
     const q = effectiveQuality();
@@ -711,7 +732,9 @@
     const flags = [];
     if (q === 'fast') flags.push('Hızlı');
     // Sessiz: sol üstteki Sesli/Sessiz anahtarında görünüyor
-    if (state.resize && vf.outW === 1080) flags.push('1080 px');
+    if (state.resize && vf.outW * vf.outH < baseArea()) flags.push(`${state.resize}p`);
+    if (compressed()) flags.push(state.compress === 'low' ? 'Düşük kalite' : 'Orta kalite');
+    renderOutOpts(est);
     el.sumFlags.textContent = flags.map((f, i) => (i ? f.toLocaleLowerCase('tr') : f)).join(', ');
     scheduleCommit(); // her düzenleme sonunda geçmişe yazılır (sürüklerken değil)
   }
@@ -737,12 +760,12 @@
     $('btnMute').title = !state.info || state.info.hasAudio
       ? (muted ? 'Ses kaldırılacak: tıkla, ses kalsın' : 'Ses açık: tıkla, kaydederken ses kaldırılsın')
       : 'Bu videoda ses yok';
-    const forced = !!(state.crop || state.resize || state.annos.length);
+    const forced = !!(state.crop || state.resize || compressed() || state.annos.length);
     el.optFast.disabled = forced;
     el.optFast.checked = effectiveQuality() === 'fast';
     el.optFastWrap.classList.toggle('disabled', forced);
     el.fastHint.textContent = forced
-      ? 'Kadraj, küçültme ya da çizim varken kullanılamaz'
+      ? 'Kırpma, çözünürlük, kalite ya da çizim varken kullanılamaz'
       : 'Yeniden kodlamaz; kesim birkaç kare kayabilir';
   }
   function renderAll() {
@@ -1254,7 +1277,6 @@
 
   el.optFast.addEventListener('change', () => { state.quality = el.optFast.checked ? 'fast' : 'precise'; renderAll(); });
   el.optMute.addEventListener('change', () => { state.mute = el.optMute.checked; renderAll(); });
-  el.optResize.addEventListener('change', () => { state.resize = el.optResize.checked; renderAll(); });
 
 
   // ---------- Çizimler: ok, daire, yapıştırılan yuvarlak görsel ----------
@@ -1602,7 +1624,7 @@
     return {
       segs: state.segs.map((x) => x.slice()), ratioKey: state.ratioKey,
       crop: state.crop ? { ...state.crop } : null, annos: (state.annos || []).map((a) => ({ ...a })),
-      mute: state.mute, resize: state.resize, quality: state.quality
+      mute: state.mute, resize: state.resize, compress: state.compress, quality: state.quality
     };
   }
   const snapKey = (s) => JSON.stringify({ ...s, annos: s.annos.map((a) => ({ ...a, src: a.src ? `${a.id}:${a.src.length}` : undefined })) });
@@ -1640,11 +1662,10 @@
     Object.assign(state, {
       segs: s.segs.map((x) => x.slice()), ratioKey: s.ratioKey,
       crop: s.crop ? { ...s.crop } : null, annos: s.annos.map((a) => ({ ...a })),
-      mute: s.mute, resize: s.resize, quality: s.quality
+      mute: s.mute, resize: s.resize, compress: s.compress || 'high', quality: s.quality
     });
     if (!state.annos.some((a) => a.id === state.sel)) state.sel = null;
     el.optMute.checked = state.mute;
-    el.optResize.checked = state.resize;
     renderAll();
     drawAnnos();
     hist.restoring = false;
@@ -1676,6 +1697,8 @@
       const vf = G.videoFilter({ info: state.info, crop: state.crop, resize: state.resize });
       est *= Math.min(1, (vf.outW * vf.outH) / (state.info.width * state.info.height || 1));
     }
+    // Kabaca: CRF her 6 adımda bit hızı yarıya iner (18 → 23 ≈ %55, 18 → 28 ≈ %30)
+    est *= { high: 1, medium: 0.55, low: 0.3 }[state.compress] || 1;
     return est;
   }
   function fmtBytes(n) {
@@ -1755,7 +1778,7 @@
     const r = await api.exportVideo({
       input: file, output, overwrite, info: state.info,
       segments: state.segs.map((x) => x.slice()), quality,
-      crop: state.crop, mute: state.mute, resize: state.resize, overlay
+      crop: state.crop, mute: state.mute, resize: state.resize, compress: state.compress, overlay
     });
     state.exporting = false;
     el.exportModal.hidden = true;
@@ -1885,9 +1908,15 @@
   saveMenu.addEventListener('click', (e) => { if (e.target.closest('.mitem')) closeSaveMenu(false); }, true);
   document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.save-wrap')) closeSaveMenu(false); });
   saveMenu.addEventListener('keydown', (e) => {
-    const items = [...saveMenu.querySelectorAll('.mitem:not(:disabled)')];
-    const i = items.indexOf(document.activeElement);
-    if (e.key === 'Escape') { e.preventDefault(); closeSaveMenu(true); }
+    const items = [...saveMenu.querySelectorAll('.mitem:not(:disabled), .seg button[aria-checked="true"]')];
+    const seg = document.activeElement && document.activeElement.closest('.seg');
+    const i = items.indexOf(seg ? seg.querySelector('[aria-checked="true"]') : document.activeElement);
+    if (seg && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      const bs = [...seg.querySelectorAll('button:not(:disabled)')];
+      const n = bs[bs.indexOf(document.activeElement) + (e.key === 'ArrowRight' ? 1 : -1)];
+      if (n) n.click();
+    } else if (e.key === 'Escape') { e.preventDefault(); closeSaveMenu(true); }
     else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const n = items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]; if (n) n.focus();
@@ -1902,6 +1931,15 @@
   }, true);
   onClick($('btnSaveVersion'), () => { setSaveMode('version'); doExport('version'); });
   onClick($('btnOverwrite'), () => { setSaveMode('overwrite'); doExport(true); });
+  for (const [id, key, conv] of [['segRes', 'resize', Number], ['segQual', 'compress', String]]) {
+    $(id).addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b || b.disabled || !state.info) return;
+      state[key] = conv(b.dataset.v);
+      renderAll();
+      b.focus();
+    });
+  }
   onClick(el.btnFrame, () => { closeMenu(); saveFrame(); });
   document.querySelectorAll('.ratio').forEach((b) => b.addEventListener('mouseup', () => b.blur()));
   document.querySelectorAll('.mcheck').forEach((l) => l.addEventListener('mouseup', () => setTimeout(() => document.activeElement && document.activeElement.blur(), 0)));
@@ -2192,10 +2230,8 @@
       { label: 'Kesimleri sıfırla', run: () => { state.segs = [[0, state.duration]]; renderAll(); }, on: () => hasFile() && !(state.segs.length === 1 && state.segs[0][0] === 0 && state.segs[0][1] === state.duration) },
       '-',
       { label: 'Hızlı ve kayıpsız kaydet', check: () => effectiveQuality() === 'fast', on: () => hasFile() && !el.optFast.disabled,
-        hint: 'Yeniden kodlamaz; kesim birkaç kare kayabilir. Kırpma, küçültme ya da çizim varken kullanılamaz',
+        hint: 'Yeniden kodlamaz; kesim birkaç kare kayabilir. Kırpma, çözünürlük, kalite ya da çizim varken kullanılamaz',
         run: () => { el.optFast.checked = !el.optFast.checked; el.optFast.dispatchEvent(new Event('change')); } },
-      { label: '1080 px genişliğe küçült', check: () => state.resize, on: hasFile, hint: "Instagram'ın gösterdiği en büyük boyut",
-        run: () => { el.optResize.checked = !el.optResize.checked; el.optResize.dispatchEvent(new Event('change')); } },
       '-',
       { label: 'Görsel ekle…', run: pickImage, on: hasFile },
       { label: 'Görseli yapıştır', keys: 'Ctrl V', run: pasteImage, on: hasFile },

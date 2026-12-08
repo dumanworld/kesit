@@ -151,7 +151,7 @@
     const overwrite = !!opts.overwrite;
     if (overwrite) {
       const ext = P.extname(opts.input).toLowerCase();
-      const q = opts.crop || opts.resize ? 'precise' : opts.quality;
+      const q = opts.crop || opts.resize || (opts.compress && opts.compress !== 'high') ? 'precise' : opts.quality;
       if (q === 'precise' && ext === '.webm') {
         return { ok: false, error: 'WebM dosyasının üzerine hassas modda yazılamıyor. Farklı kaydet ile MP4 olarak kaydet.' };
       }
