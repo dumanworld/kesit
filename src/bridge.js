@@ -167,6 +167,16 @@
     let plan;
     try {
       if (opts.overlay) opts = { ...opts, overlay: await writeOverlay(opts.overlay, tmpDir) };
+      opts = { ...opts, canRotate: true }; // paketteki ffmpeg 8: -display_rotation var
+      if (C.smartCutEligible(opts)) {
+        // Akıllı kesim için anahtar kareleri oku (yalnız paket başlıkları; uzun videoda da birkaç saniye)
+        emit('export-progress', { p: 0, label: 'Anahtar kareler okunuyor' });
+        try {
+          const r = await capture(C.packetArgs(opts.input), { timeoutMs: 180000 });
+          const packets = r.code === 0 ? C.parsePackets(r.stdout || '') : null;
+          if (packets) opts = { ...opts, packets };
+        } catch (_) { /* olmazsa tamamı kodlanır */ }
+      }
       plan = C.buildExportPlan({ ...opts, tmpDir, encoder: nvencOk === false ? 'x264' : 'nvenc' });
     } catch (e) {
       invoke('fs_remove_dir', { path: tmpDir }).catch(() => {});
@@ -188,17 +198,29 @@
       }
     };
     try {
-      const usesNvenc = plan.steps.some((st) => st.args.includes('h264_nvenc'));
+      // NVIDIA kartı ya da sürücüsü yoksa aynı kaydı işlemciyle (x264) baştan yap ve bu oturumda bir daha deneme.
+      const runWithFallback = async () => {
+        const usesNvenc = plan.steps.some((st) => st.args.includes('h264_nvenc'));
+        try {
+          await runPlan();
+          if (usesNvenc) nvencOk = true;
+        } catch (e) {
+          if (!usesNvenc || exportCanceled || (e && e.killed) || !C.nvencFailed(e && e.stderr)) throw e;
+          if (!nvencOk) nvencOk = false; // daha önce çalıştıysa yalnız bu kayıt için (ör. kartın kabul etmediği boyut) işlemciye geç
+          await remove(opts.output);
+          plan = C.buildExportPlan({ ...opts, tmpDir, encoder: 'x264' });
+          await runPlan();
+        }
+      };
       try {
-        await runPlan();
-        if (usesNvenc) nvencOk = true;
+        await runWithFallback();
       } catch (e) {
-        // NVIDIA kartı ya da sürücüsü yoksa aynı kaydı işlemciyle (x264) baştan yap ve bu oturumda bir daha deneme.
-        if (!usesNvenc || exportCanceled || (e && e.killed) || !C.nvencFailed(e && e.stderr)) throw e;
-        if (!nvencOk) nvencOk = false; // daha önce çalıştıysa yalnız bu kayıt için (ör. kartın kabul etmediği boyut) işlemciye geç
+        // Akıllı kesim bu dosyada olmadıysa videonun tamamını kodlayarak baştan yap.
+        if (plan.quality !== 'smart' || exportCanceled || (e && e.killed)) throw e;
         await remove(opts.output);
-        plan = C.buildExportPlan({ ...opts, tmpDir, encoder: 'x264' });
-        await runPlan();
+        opts = { ...opts, packets: null };
+        plan = C.buildExportPlan({ ...opts, tmpDir, encoder: nvencOk === false ? 'x264' : 'nvenc' });
+        await runWithFallback();
       }
       emit('export-progress', { p: 1, label: 'Bitti' });
       if (overwrite) {

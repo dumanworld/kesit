@@ -18,7 +18,7 @@
     const info = {
       duration: 0, width: 0, height: 0, codedWidth: 0, codedHeight: 0,
       rotation: 0, fps: 30, sar: 1, hdr: false, hasVideo: false, hasAudio: false,
-      videoCodec: '', audioCodec: '', format: ''
+      videoCodec: '', videoProfile: '', pixFmt: '', audioCodec: '', format: ''
     };
     const fm = text.match(/Input #0, ([^,\s]+)/);
     if (fm) info.format = fm[1];
@@ -35,6 +35,10 @@
         info.hasVideo = true;
         info.videoCodec = m[1];
         const rest = m[2];
+        const pm = rest.match(/^\s*\(([^)]+)\)/);
+        if (pm) info.videoProfile = pm[1];
+        const parts = rest.split(', ');
+        if (parts[1]) info.pixFmt = parts[1].split('(')[0].trim();
         const s = rest.match(/\b(\d{2,5})x(\d{2,5})\b/);
         if (s) { info.codedWidth = +s[1]; info.codedHeight = +s[2]; }
         const f = rest.match(/(\d+(?:\.\d+)?)\s*fps/) || rest.match(/(\d+(?:\.\d+)?)\s*tbr/);
@@ -99,6 +103,91 @@
       /^(h264|hevc)$/.test(info.videoCodec) && (!withAudio || /^(aac|mp3)$/.test(info.audioCodec));
   }
 
+  // ---- Akıllı kesim ----
+  // Görüntüye dokunulmuyorsa (kırpma, küçültme, kalite, çizim, HDR yok) yalnız kesim noktasından sonraki ilk anahtar
+  // kareye kadar olan kısa bölüm kodlanır; anahtar kareden anahtar kareye olan gövde olduğu gibi kopyalanır.
+  // Kesim yine kare doğruluğunda olur, gövde kayıpsız kalır ve uzun videolarda kayıt birkaç kat hızlanır.
+  const SMART_PROFILES = { High: 'high', Main: 'main', 'Constrained Baseline': 'baseline', Baseline: 'baseline' };
+  function smartCutEligible(opts) {
+    const { info } = opts;
+    if (!info || info.videoCodec !== 'h264' || !SMART_PROFILES[info.videoProfile]) return false;
+    if (!/^yuvj?420p$/.test(info.pixFmt) || info.hdr || !COPY_SAFE_FORMAT.has(info.format)) return false;
+    if (!MOV_LIKE.has(path.extname(opts.output || '').toLowerCase())) return false;
+    if (info.rotation && !opts.canRotate) return false; // döndürme etiketini yazmak için ffmpeg 7+ (-display_rotation) gerekir
+    if (opts.quality === 'fast' || opts.crop || opts.resize || opts.overlay || (opts.compress && opts.compress !== 'high')) return false;
+    return !videoFilter(opts).vf;
+  }
+  // Video paketlerinin listesi (zaman ve anahtar kare bilgisi); ffprobe olmadan.
+  const packetArgs = (input) => ['-hide_banner', '-loglevel', 'error', '-i', input, '-map', '0:v:0', '-c', 'copy', '-f', 'framecrc', '-'];
+  // framecrc çıktısı → { pts: [saniye, kod çözme sırasıyla, ilk kare 0], key: [anahtar kare mi] }
+  function parsePackets(text) {
+    const tb = text.match(/#tb 0: (\d+)\/(\d+)/);
+    if (!tb) return null;
+    const unit = (+tb[1]) / (+tb[2]);
+    const pts = [], key = [];
+    for (const line of text.split(/\r?\n/)) {
+      if (!line || line[0] === '#') continue;
+      const f = line.split(',');
+      if (f.length < 6) continue;
+      pts.push((+f[2]) * unit);
+      key.push(!/F=0x/.test(line)); // framecrc yalnız anahtar olmayan paketlere F=0x… yazar
+    }
+    if (!pts.length) return null;
+    const p0 = Math.min(...pts);
+    return { pts: pts.map((t) => t - p0), key };
+  }
+  const fmt6 = (n) => (Math.max(0, n)).toFixed(6);
+  function smartCutSteps(opts, segments, withAudio) {
+    const { input, output, info, packets, tmpDir } = opts;
+    const fps = info.fps || 30;
+    const eps = 0.25 / fps;
+    const keys = packets.pts.filter((_, i) => packets.key[i]).sort((x, y) => x - y);
+    const steps = [], tmpFiles = [], pieces = [];
+    const enc = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-profile:v', SMART_PROFILES[info.videoProfile], '-pix_fmt', info.pixFmt];
+    const annexb = ['-bsf:v', 'h264_mp4toannexb', '-f', 'mpegts'];
+    const piece = (dur) => { const p = path.join(tmpDir, `akilli${pieces.length + 1}.ts`); pieces.push({ p, dur }); tmpFiles.push(p); return p; };
+    const encode = (x, y) => steps.push({
+      args: ['-y', '-hide_banner', '-noautorotate', '-ss', fmt6(x), '-i', input, '-t', fmt6(y - x), '-map', '0:v:0', '-an', ...enc, ...annexb, ...PROGRESS, piece(y - x)],
+      duration: y - x, label: 'Kesim yerleri kodlanıyor'
+    });
+    for (const [a, b] of segments) {
+      const k1 = keys.find((k) => k >= a - eps);
+      let kn; for (const k of keys) if (k <= b + eps) kn = k;
+      if (k1 == null || kn == null || kn - k1 < 1 / fps) { encode(a, b); continue; }
+      if (k1 - a > eps) encode(a, k1);
+      // Kod çözme sırasında k1'den kn'ye kadarki paketler tam olarak bu aralığın GOP'larıdır; sayıyla kesilir.
+      const n = packets.pts.filter((t) => t >= k1 - eps && t < kn - eps).length;
+      // Aramada küçük zaman kaymaları bir önceki anahtar kareye düşmesin: k1 ile sonraki anahtar karenin arasına aranır.
+      const k2 = keys.find((k) => k > k1 + eps) ?? kn;
+      const seek = k1 + Math.min(0.25, (k2 - k1) / 2);
+      steps.push({
+        args: ['-y', '-hide_banner', '-ss', fmt6(seek), '-i', input, '-map', '0:v:0', '-an', '-c', 'copy', '-frames:v', String(n), ...annexb, ...PROGRESS, piece(kn - k1)],
+        duration: kn - k1, label: 'Kopyalanıyor'
+      });
+      if (b - kn > eps) encode(kn, b);
+    }
+    const list = path.join(tmpDir, 'akilli.txt');
+    tmpFiles.push(list);
+    const listText = pieces.map(({ p, dur }) => `file '${p.replace(/\\/g, '/').replace(/'/g, "'\\''")}'\nduration ${fmt6(dur)}`).join('\n') + '\n';
+    const args = ['-y', '-hide_banner'];
+    if (info.rotation) args.push('-display_rotation', String(-info.rotation));
+    args.push('-f', 'concat', '-safe', '0', '-i', list);
+    if (withAudio) for (const [a, b] of segments) { if (a > 0) args.push('-ss', fmt6(a)); args.push('-t', fmt6(b - a), '-i', input); }
+    args.push('-map', '0:v:0');
+    if (withAudio) {
+      if (segments.length === 1) args.push('-map', '1:a:0');
+      else {
+        const ins = segments.map((_, i) => `[${i + 1}:a:0]`).join('');
+        args.push('-filter_complex', `${ins}concat=n=${segments.length}:v=0:a=1[a]`, '-map', '[a]');
+      }
+      args.push('-c:a', 'aac', '-b:a', '192k');
+    } else args.push('-an');
+    const outDuration = segments.reduce((s, [a, b]) => s + (b - a), 0);
+    args.push('-c:v', 'copy', '-movflags', '+faststart', ...PROGRESS, output);
+    steps.push({ args, duration: outDuration * 0.2, label: 'Birleştiriliyor', writeFile: { path: list, content: listText } });
+    return { steps, tmpFiles };
+  }
+
   // Dışa aktarma planı: sırayla çalıştırılacak ffmpeg adımları.
   // opts: { input, output, info, segments: [[a, b], …] | (start, end, mode: 'keep'|'remove'), quality: 'precise'|'fast',
   //         crop: null|{x,y,w,h,ratio}, mute, resize: false|true|1080|720|480, compress: 'high'|'medium'|'low', encoder: 'x264'|'nvenc', tmpDir }
@@ -150,6 +239,11 @@
     const steps = [];
     const tmpFiles = [];
 
+    if (quality === 'precise' && opts.packets && smartCutEligible(opts)) {
+      const sc = smartCutSteps(opts, segments, withAudio);
+      steps.push(...sc.steps); tmpFiles.push(...sc.tmpFiles);
+      return { steps, tmpFiles, outDuration, outW, outH, quality: 'smart' };
+    }
     if (quality === 'precise') {
       // NVIDIA kartı kullanılırken video da kartta çözülür (NVDEC), kareler işlemciye alınıp filtrelenir.
       // Kart bu kodeki çözemiyorsa ffmpeg kendiliğinden işlemciye geçer.
@@ -295,7 +389,7 @@
   const nvencFailed = (stderr) => /nvenc|nvcuda|cuda|OpenEncodeSession|No capable devices|Error (while )?opening encoder|Could not open encoder/i.test(stderr || '');
 
   return {
-    nvencFailed, parseProbe, buildExportPlan, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
+    nvencFailed, parseProbe, buildExportPlan, smartCutEligible, packetArgs, parsePackets, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
     probeError: (stderr) => /No such file|Invalid data found|could not find codec|Permission denied/i.test(stderr) && !/Duration:/.test(stderr)
   };
 });

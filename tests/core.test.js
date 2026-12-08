@@ -125,6 +125,38 @@ async function t(name, fn) {
     assert(F.nvencFailed('[h264_nvenc @ 0x1] Cannot load nvcuda.dll'));
     assert(!F.nvencFailed('No such file or directory'));
   });
+  // Akıllı kesim: 2 sn'de bir anahtar kare, B-kareli 20 sn'lik bir video üretilir
+  const GOP = o('gop.mp4');
+  execFileSync(FF, ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+    '-t', '20', '-c:v', 'libx264', '-preset', 'veryfast', '-g', '60', '-bf', '2', '-pix_fmt', 'yuv420p', '-c:a', 'aac', GOP]);
+  const gop = await F.probe(FF, GOP);
+  const gopPackets = F.parsePackets(execFileSync(FF, F.packetArgs(GOP)).toString());
+  const frames = (f) => +execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', f]).toString().trim();
+  await t('akıllı kesim: paket listesi ve uygunluk', () => {
+    assert.strictEqual(gop.videoProfile, 'High'); assert.strictEqual(gop.pixFmt, 'yuv420p');
+    assert.strictEqual(gopPackets.key.filter(Boolean).length, 10);
+    assert(F.smartCutEligible({ info: gop, output: 'x.mp4', quality: 'precise' }));
+    assert(!F.smartCutEligible({ info: gop, output: 'x.mp4', quality: 'precise', resize: 720 }));
+    assert(!F.smartCutEligible({ info: gop, output: 'x.mp4', quality: 'precise', compress: 'low' }));
+    assert(!F.smartCutEligible({ info: { ...gop, rotation: 90 }, output: 'x.mp4', quality: 'precise' }));
+  });
+  for (const [name, segs] of [['tek parça', [[3.4, 15.5]]], ['üç parça', [[0.5, 4.1], [6, 13.3], [15.2, 19]]]]) {
+    await run(`akıllı kesim: ${name}, kare sayısı tam`, { input: GOP, output: o(`ak-${segs.length}.mp4`), info: gop, segments: segs, quality: 'precise', packets: gopPackets }, { audio: true });
+    await t(`akıllı kesim: ${name}, gövde kopyalandı ve kareler hizalı`, async () => {
+      const plan = F.buildExportPlan({ input: GOP, output: o('x.mp4'), info: gop, segments: segs, quality: 'precise', packets: gopPackets, tmpDir: OUT });
+      assert.strictEqual(plan.quality, 'smart');
+      assert(plan.steps.some((st) => st.args.includes('copy')));
+      const want = Math.round(segs.reduce((s, [a, b]) => s + (b - a), 0) * 30);
+      assert.strictEqual(frames(o(`ak-${segs.length}.mp4`)), want);
+      // Hassas kayıtla kare kare aynı görüntü (kayma olsaydı benzerlik düşerdi)
+      const pr = o(`akp-${segs.length}.mp4`);
+      const tmpDir = fs.mkdtempSync(path.join(OUT, 'tmp-'));
+      for (const st of F.buildExportPlan({ input: GOP, output: pr, info: gop, segments: segs, quality: 'precise', tmpDir }).steps) await F.run(FF, st.args, { duration: st.duration });
+      require('child_process').spawnSync(FF, ['-hide_banner', '-i', o(`ak-${segs.length}.mp4`), '-i', pr, '-lavfi', `ssim=stats_file=${o('ss.txt').replace(/\\/g, '/')}`, '-f', 'null', '-']);
+      const min = Math.min(...fs.readFileSync(o('ss.txt'), 'utf8').trim().split('\n').map((l) => +l.match(/All:([0-9.]+)/)[1]));
+      assert(min > 0.98, `en düşük kare benzerliği ${min}`);
+    });
+  }
   await run('hassas: 720p + düşük kalite', { input: L, output: o('k.mp4'), info: land, start: 1, end: 4, mode: 'keep', quality: 'precise', resize: 720, compress: 'low' }, { dur: 3, w: 1280, h: 720, audio: true });
   await run('HEVC kaynak: hassas tut', { input: path.join(M, 'hevc.mp4'), output: o('f.mp4'), info: hevc, start: 1, end: 3, mode: 'keep', quality: 'precise' }, { dur: 2, codec: 'h264' });
   await run('ProRes + Türkçe/tırnaklı ad: hassas', { input: tr, output: o("çıktı 'özel' #1.mp4"), info: prores, start: 0.5, end: 2.5, mode: 'keep', quality: 'precise' }, { dur: 2, w: 640 });
