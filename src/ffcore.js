@@ -76,7 +76,7 @@
   // Kalite (sıkıştırma): yüksek = görünür kayıp yok; orta ve düşük dosyayı belirgin küçültür.
   // cq: NVIDIA kodlayıcıda (NVENC) aynı görüntü kalitesini ve dosya boyutunu veren karşılık (RTX 5070'te SSIM ile ölçüldü).
   const COMPRESS = { high: { crf: 18, cq: 25, ab: '192k' }, medium: { crf: 23, cq: 30, ab: '160k' }, low: { crf: 28, cq: 35, ab: '128k' } };
-  // encoder: 'x264' (işlemci, her yerde çalışır) | 'nvenc' (NVIDIA ekran kartı, yaklaşık 2,5 kat hızlı)
+  // encoder: 'x264' (işlemci, her yerde çalışır) | 'nvenc' (NVIDIA ekran kartı, ölçümde yaklaşık 1,5 kat hızlı)
   function encodeArgs(withAudio, hdr, compress, encoder) {
     const c = COMPRESS[compress] || COMPRESS.high;
     const a = encoder === 'nvenc'
