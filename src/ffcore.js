@@ -79,19 +79,23 @@
 
   // Kalite (sıkıştırma): yüksek = görünür kayıp yok; orta ve düşük dosyayı belirgin küçültür.
   // cq: NVIDIA kodlayıcıda (NVENC) aynı görüntü kalitesini ve dosya boyutunu veren karşılık (RTX 5070'te SSIM ile ölçüldü).
-  const COMPRESS = { high: { crf: 18, cq: 25, ab: '192k' }, medium: { crf: 23, cq: 30, ab: '160k' }, low: { crf: 28, cq: 35, ab: '96k' } };
+  // hq: HEVC 10 bit için cq (Orta 34 ≈ VMAF 94, Düşük 37 ≈ VMAF 90)
+  const COMPRESS = { high: { crf: 18, cq: 25, ab: '192k' }, medium: { crf: 23, cq: 30, hq: 34, ab: '160k' }, low: { crf: 28, cq: 35, hq: 37, ab: '96k' } };
   // encoder: 'x264' (işlemci, her yerde çalışır) | 'nvenc' (NVIDIA ekran kartı, ölçümde yaklaşık 1,5 kat hızlı)
   // scaled: küçültme varsa p4 (p1 orada hızlandırmıyor, dosyayı büyütüyor); orijinal boyutta p1 (ölçümde 20x → 34x, boyut ve kalite aynı).
-  // Orta ve Düşük, NVIDIA kartta H.265 (HEVC) ile kodlanır: aynı görüntüde H.264'ten belirgin küçük. Hepsinde uyarlamalı
-  // nicemleme (AQ), ileri bakış ve referans B kareleri açık: göz için önemsiz yerlerden bit alınıp önemli yerlere verilir.
-  const NVENC_TUNE = ['-tune', 'hq', '-spatial-aq', '1', '-temporal-aq', '1', '-rc-lookahead', '20', '-bf', '3', '-b_ref_mode', 'middle'];
-  function encodeArgs(withAudio, hdr, compress, encoder, scaled) {
+  // Orta ve Düşük, NVIDIA kartta 10 bit H.265 (HEVC) p1 ile kodlanır. Kaan'ın bilgisayarında VMAF ile ölçüldü (54 dk video,
+  // Orta): H.264 1379 MB → HEVC 10 bit 793 MB, görüntü farkı gözle seçilmiyor, hız aynı. AQ/ileri bakış/yavaş ön ayarlar
+  // dosyayı büyütüp kaydı yavaşlattı; kullanılmıyor. HEVC yalnız mp4/mov/mkv'ye yazılır, öbürlerinde H.264 kalır.
+  const HEVC_OUT = new Set(['.mp4', '.mov', '.mkv']);
+  const useHevc = (compress, encoder, output) => encoder === 'nvenc' && !!compress && compress !== 'high' &&
+    HEVC_OUT.has(path.extname(output || '.mp4').toLowerCase());
+  function encodeArgs(withAudio, hdr, compress, encoder, scaled, output) {
     const c = COMPRESS[compress] || COMPRESS.high;
-    const small = !!compress && compress !== 'high';
-    const a = encoder === 'nvenc'
-      ? [...(small ? ['-c:v', 'hevc_nvenc', '-tag:v', 'hvc1'] : ['-c:v', 'h264_nvenc']), '-preset', scaled ? 'p4' : 'p1',
-        '-rc', 'vbr', '-cq', String(c.cq), '-b:v', '0', ...NVENC_TUNE, '-pix_fmt', 'yuv420p']
-      : ['-c:v', 'libx264', '-preset', small ? 'medium' : 'veryfast', '-crf', String(c.crf), '-pix_fmt', 'yuv420p'];
+    const a = useHevc(compress, encoder, output)
+      ? ['-c:v', 'hevc_nvenc', '-tag:v', 'hvc1', '-preset', 'p1', '-rc', 'vbr', '-cq', String(c.hq), '-b:v', '0', '-pix_fmt', 'p010le']
+      : encoder === 'nvenc'
+        ? ['-c:v', 'h264_nvenc', '-preset', scaled ? 'p4' : 'p1', '-rc', 'vbr', '-cq', String(c.cq), '-b:v', '0', '-pix_fmt', 'yuv420p']
+        : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(c.crf), '-pix_fmt', 'yuv420p'];
     if (hdr) a.push('-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709');
     if (withAudio) a.push('-c:a', 'aac', '-b:a', c.ab); else a.push('-an');
     a.push('-movflags', '+faststart');
@@ -289,13 +293,15 @@
       const sw = swap ? outH : outW, sh = swap ? outW : outH;
       const rot = { 90: ',transpose=1', 270: ',transpose=2', 180: ',hflip,vflip' }[info.rotation] || '';
       const download = !!rot || segments.length > 1; // tek parça ve döndürme yoksa kareler kartta kalır
-      const scale = `scale_cuda=${sw}:${sh}:interp_algo=bicubic:format=yuv420p`;
-      const chain = download ? `${scale},hwdownload,format=yuv420p${rot},setsar=1` : `${scale},setsar=1`;
+      const hevc = useHevc(opts.compress, 'nvenc', output);
+      const pf = hevc ? 'p010le' : 'yuv420p'; // HEVC 10 bit
+      const scale = `scale_cuda=${sw}:${sh}:interp_algo=bicubic:format=${pf}`;
+      const chain = download ? `${scale},hwdownload,format=${pf}${rot},setsar=1` : `${scale},setsar=1`;
       // -display_rotation 0: döndürme etiketi çıktıya taşınmasın (görüntüyü biz çeviriyoruz, oynatıcı ikinci kez çevirmesin)
       const hwIn = ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', ...(info.rotation ? ['-display_rotation', '0'] : []), '-noautorotate'];
-      const enc = encodeArgs(withAudio, false, opts.compress, 'nvenc', false) /* p1: kart yolunda p4 darboğaz (41x), p1 73x */
-        // p1 + kartta küçültme aynı cq'da dosyayı ~%16 büyütüyor; cq bir artırılınca fark %3'e iniyor (ölçüm: Orta)
-        .map((x, i, A) => (A[i - 1] === '-cq' ? String(+x + 1) : x)).filter((x, i, A) => download || (x !== '-pix_fmt' && A[i - 1] !== '-pix_fmt'));
+      const enc = encodeArgs(withAudio, false, opts.compress, 'nvenc', false, output) /* p1: kart yolunda p4 darboğaz (41x), p1 73x */
+        // H.264'te p1 + kartta küçültme aynı cq'da dosyayı ~%16 büyütüyor; cq bir artırılınca fark %3'e iniyor. HEVC'de gerekmez.
+        .map((x, i, A) => (A[i - 1] === '-cq' && !hevc ? String(+x + 1) : x)).filter((x, i, A) => download || (x !== '-pix_fmt' && A[i - 1] !== '-pix_fmt'));
       const args = ['-y', '-hide_banner'];
       if (segments.length === 1) {
         const [a, b] = segments[0];
@@ -334,7 +340,7 @@
           args.push('-t', fmt(b - a), '-map', '0:v:0', ...mapA);
           if (vf) args.push('-vf', vf);
         }
-        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled), ...PROGRESS, output);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, output), ...PROGRESS, output);
         steps.push({ args, duration: b - a, label: 'Kodlanıyor' });
       } else {
         // Her parça ayrı bir giriş olarak açılır ve concat ile birleştirilir (2 ya da daha çok parça).
@@ -356,7 +362,7 @@
         fc += opts.overlay ? overlayGraph('[vc]', `[${n}:v]`, opts) : `[vc]${vf || 'null'}[v]`;
         args.push('-filter_complex', fc, '-map', '[v]');
         if (withAudio) args.push('-map', '[a]');
-        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled), ...PROGRESS, output);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, output), ...PROGRESS, output);
         steps.push({ args, duration: outDuration, label: 'Kodlanıyor' });
       }
     } else {

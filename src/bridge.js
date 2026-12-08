@@ -258,20 +258,32 @@
   async function sampleBitrate(o) {
     const seq = ++sampleSeq;
     await kill(sampleJob);
-    const D = o.info.duration;
-    const segs = D <= 8 ? [[0, D]] : [0.25, 0.5, 0.75].map((f) => [D * f - 1, D * f + 1]);
+    // Örnekler kalan parçalardan alınır: çıktının %25, %50 ve %75'ine denk gelen kaynak anları
+    const kept = (o.segments && o.segments.length ? o.segments : [[0, o.info.duration]]).filter(([a, b]) => b > a);
+    const total = kept.reduce((s, [a, b]) => s + (b - a), 0);
+    const at = (x) => { for (const [a, b] of kept) { if (x <= b - a) return [a, b, a + x]; x -= b - a; } const l = kept[kept.length - 1]; return [l[0], l[1], l[1]]; };
+    const segs = total <= 8 ? kept.map((x) => x.slice()) : [0.25, 0.5, 0.75].map((f) => {
+      const [a, b, t] = at(total * f);
+      const s0 = Math.max(a, Math.min(t - 1, b - 2));
+      return [s0, Math.min(b, s0 + 2)];
+    });
     const secs = segs.reduce((s, [a, b]) => s + (b - a), 0);
     const dir = await mkdtemp('olcum-');
     const out = P.join(dir, 'ornek.mp4');
     try {
-      const plan = C.buildExportPlan({ input: o.input, output: out, info: o.info, segments: segs, quality: 'precise',
-        crop: o.crop, resize: o.resize, compress: o.compress, mute: o.mute, canRotate: true, noGpuScale: false,
-        encoder: nvencOk === false ? 'x264' : 'nvenc', tmpDir: dir });
-      for (const st of plan.steps) {
-        if (seq !== sampleSeq) return { ok: false, stale: true };
-        if (st.writeFile) await invoke('fs_write_text', { path: st.writeFile.path, text: st.writeFile.content });
-        await run(st.args, { onJob: (j) => { sampleJob = j; } });
-      }
+      const attempt = async (noGpuScale) => {
+        const plan = C.buildExportPlan({ input: o.input, output: out, info: o.info, segments: segs, quality: 'precise',
+          crop: o.crop, resize: o.resize, compress: o.compress, mute: o.mute, canRotate: true, noGpuScale,
+          encoder: nvencOk === false ? 'x264' : 'nvenc', tmpDir: dir });
+        for (const st of plan.steps) {
+          if (seq !== sampleSeq) throw Object.assign(new Error('eski'), { stale: true });
+          if (st.writeFile) await invoke('fs_write_text', { path: st.writeFile.path, text: st.writeFile.content });
+          await run(st.args, { onJob: (j) => { sampleJob = j; } });
+        }
+        return plan.quality;
+      };
+      // Kayıttaki gibi: kart yolu bu videoda açılmazsa normal yoldan ölç
+      try { await attempt(false); } catch (e) { if (e.stale) return { ok: false, stale: true }; await attempt(true); }
       const st = await invoke('fs_stat', { path: out });
       if (!st || !st.size) return { ok: false };
       return { ok: true, bps: st.size / secs };

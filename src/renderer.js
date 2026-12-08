@@ -705,7 +705,10 @@
     document.querySelectorAll('#segQual button').forEach((btn) => btn.setAttribute('aria-checked', String(btn.dataset.v === state.compress)));
     const vf = G.videoFilter({ info: state.info, crop: state.crop, resize: state.resize });
     const busy = reencodes() && sample.key !== sampleKey();
-    $('outOptNote').textContent = `${vf.outW}×${vf.outH}${busy ? ' · boyut hesaplanıyor…' : est ? ` · ≈ ${fmtBytes(est)}` : ''}`;
+    // Zaten çok sıkıştırılmış videoda yeniden kodlamak dosyayı büyütür: söyle
+    const srcPart = state.fileSize * (outputDuration() / (state.duration || 1));
+    const grows = !busy && compressed() && est > srcPart * 1.05;
+    $('outOptNote').textContent = `${vf.outW}×${vf.outH}${busy ? ' · boyut hesaplanıyor…' : est ? ` · ≈ ${fmtBytes(est)}` : ''}${grows ? ' · Bu video zaten küçük, sıkıştırmak büyütür' : ''}`;
   }
   function renderSummary() {
     if (!state.info) return;
@@ -1703,7 +1706,7 @@
     sample.pending = true;
     sample.timer = setTimeout(async () => {
       const key = sampleKey();
-      const r = await api.sampleBitrate({ input: state.file, info: state.info, crop: state.crop, resize: state.resize, compress: state.compress, mute: state.mute });
+      const r = await api.sampleBitrate({ input: state.file, info: state.info, segments: state.segs.map((x) => x.slice()), crop: state.crop, resize: state.resize, compress: state.compress, mute: state.mute });
       if (key !== sampleKey()) return; // ayar bu arada değişti; yeni ölçüm sırada
       sample.pending = false;
       if (r && r.ok) { sample.key = key; sample.bps = r.bps; }
