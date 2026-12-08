@@ -96,6 +96,144 @@ async function t(name, fn) {
   await run('hassas: 9:16 kırp + sesi kaldır', { input: L, output: o('c.mp4'), info: land, start: 1, end: 3, mode: 'keep', quality: 'precise', mute: true, crop: { x: 0.3, y: 0, w: 0.31640625, h: 1, ratio: 9 / 16 } }, { dur: 2, w: 608, h: 1080, audio: false });
   await run('hassas: çıkar + 4:5 kırp + 1080 ölçek', { input: L, output: o('d.mp4'), info: land, start: 2, end: 4, mode: 'remove', quality: 'precise', resize: true, crop: { x: 0.2, y: 0, w: 0.46875, h: 1, ratio: 4 / 5 } }, { dur: 8, w: 864, h: 1080, audio: true });
   await run('döndürülmüş: 1:1 kırp + ölçek → 1080x1080', { input: path.join(M, 'rot.mp4'), output: o('e.mp4'), info: rot, start: 0, end: 4, mode: 'keep', quality: 'precise', resize: true, crop: { x: 0, y: 0.2, w: 1, h: 1080 / 1920, ratio: 1 } }, { dur: 4, w: 1080, h: 1080 });
+  await t('çözünürlük: kısa kenar sınırı (720p, 480p), büyütmez', () => {
+    let v = F.videoFilter({ info: land, crop: null, resize: 720 });
+    assert.strictEqual(v.outW, 1280); assert.strictEqual(v.outH, 720);
+    v = F.videoFilter({ info: rot, crop: null, resize: 480 });
+    assert.strictEqual(v.outW, 480); assert.strictEqual(v.outH, 852);
+    v = F.videoFilter({ info: land, crop: null, resize: 1080 });
+    assert.strictEqual(v.outW, 1920); assert(!/scale/.test(v.vf));
+  });
+  await t('kalite: orta ve düşük CRF ile yeniden kodlar', () => {
+    const m = F.buildExportPlan({ input: L, output: o('q.mp4'), info: land, segments: [[0, land.duration]], quality: 'fast', compress: 'medium', tmpDir: OUT });
+    assert.strictEqual(m.quality, 'precise');
+    assert.strictEqual(m.steps[0].args[m.steps[0].args.indexOf('-crf') + 1], '23');
+    const l = F.buildExportPlan({ input: L, output: o('q.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'low', tmpDir: OUT });
+    assert.strictEqual(l.steps[0].args[l.steps[0].args.indexOf('-crf') + 1], '28');
+  });
+  await t('hedef boyut: bit hızı süreden hesaplanır, az bitte çözünürlük düşer, çıktı hedefe yakın', () => {
+    const info = { ...land, duration: 100, width: 1920, height: 1080, fps: 30, hasAudio: true };
+    const big = F.targetPlan(info, 100 * 1e6, { encoder: 'nvenc' }); // 8 Mb/sn: 1080p kalır
+    assert.strictEqual(big.resize, 0); assert.strictEqual(big.target.a, 128); assert(Math.abs(big.target.v - (8000 * 0.97 - 128)) < 2);
+    const mid = F.targetPlan(info, 20 * 1e6, { encoder: 'nvenc' }); // ~1,5 Mb/sn → 1080p'de piksel başına bit az
+    assert(mid.resize === 720 || mid.resize === 1080 || mid.resize === 540, String(mid.resize));
+    assert(!big.lowQuality);
+    const tiny = F.targetPlan(info, 2 * 1e6, { encoder: 'nvenc' });
+    assert.strictEqual(tiny.resize, 480, 'en az 480p'); assert.strictEqual(tiny.target.a, 64); assert(tiny.lowQuality);
+    assert.strictEqual(F.targetPlan({ ...info, width: 640, height: 360 }, 1e6, { encoder: 'nvenc' }).resize, 0, '480p altı video büyütülmez');
+    // uygulama içi: kırpılmış boyut ve kesilmiş süre kullanılır; elle seçilen çözünürlük korunur
+    const crop = F.targetPlan(info, 2 * 1e6, { encoder: 'nvenc', width: 640, height: 640, duration: 10 });
+    assert.strictEqual(crop.resize, 0, '10 sn, 640×640, 1,6 Mb/sn yeter'); assert(!crop.lowQuality);
+    assert.strictEqual(F.targetPlan(info, 2 * 1e6, { encoder: 'nvenc', resize: 360 }).resize, 360, 'elle 360p korunur');
+    assert.strictEqual(F.targetPlan(info, 100 * 1e6, { encoder: 'nvenc', resize: 720 }).resize, 720);
+    const cpu = F.targetPlan(info, 20 * 1e6, { encoder: 'x264' });
+    assert(cpu.resize <= (mid.resize || 1080), 'işlemcide (H.264) daha erken küçülür');
+    const a = F.buildExportPlan({ input: L, output: o('h.mp4'), info: land, segments: [[0, land.duration]], quality: 'precise', target: { v: 1500, a: 96 }, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
+    assert(a.includes('hevc_nvenc') && a[a.indexOf('-b:v') + 1] === '1500k' && a.includes('-maxrate') && !a.includes('-cq'));
+    assert.strictEqual(a[a.indexOf('-b:a') + 1], '96k');
+    assert(!F.smartCutEligible({ info: land, output: o('h.mp4'), target: { v: 1, a: 1 }, canRotate: true }));
+    // gerçek kodlama (x264): 10 sn'lik videoda hedefin ±%20'si
+    const size = fs.statSync(L).size, target = size * 0.25;
+    const tp = F.targetPlan(land, target, { encoder: 'x264' });
+    const out = o('hedef.mp4');
+    const pl = F.buildExportPlan({ input: L, output: out, info: land, segments: [[0, land.duration]], quality: 'precise', resize: tp.resize, target: tp.target, encoder: 'x264', tmpDir: OUT });
+    for (const st of pl.steps) execFileSync(FF, st.args, { stdio: 'ignore' });
+    const got = fs.statSync(out).size;
+    assert(got < target * 1.2 && got > target * 0.5, `hedef ${target}, çıktı ${got}`);
+  });
+  await t('ekran kartı (NVENC) seçilince h264_nvenc ve cq kullanılır; hata metni tanınır', () => {
+    const n = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', tmpDir: OUT });
+    const a = n.steps[0].args;
+    assert(a.includes('hevc_nvenc') && a.includes('hvc1')); assert.strictEqual(a[a.indexOf('-cq') + 1], '36'); assert(!a.includes('-crf')); assert.strictEqual(a[a.indexOf('-pix_fmt') + 1], 'p010le');
+    assert(F.buildExportPlan({ input: L, output: o('n.m4v'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', tmpDir: OUT }).steps[0].args.includes('h264_nvenc'), 'm4v H.264 kalır');
+    assert(F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', crop: { x: 0, y: 0, w: 0.5, h: 1, ratio: null }, encoder: 'nvenc', tmpDir: OUT }).steps[0].args.includes('h264_nvenc'), 'Yüksek kalite H.264 kalır');
+    assert.strictEqual(a[a.indexOf('-preset') + 1], 'p1'); assert(!a.includes('-hwaccel')); // 1080p H.264: işlemcide çözmek daha hızlı
+    const hv = F.buildExportPlan({ input: L, output: o('n.mp4'), info: { ...land, videoCodec: 'hevc' }, segments: [[0, 2]], quality: 'precise', encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
+    assert.strictEqual(hv[hv.indexOf('-hwaccel') + 1], 'cuda');
+    const k = F.buildExportPlan({ input: L, output: o('n.mp4'), info: { ...land, videoCodec: 'hevc' }, segments: [[0, 2], [3, 4]], quality: 'precise', resize: 720, encoder: 'nvenc', noGpuScale: true, tmpDir: OUT }).steps[0].args;
+    assert.strictEqual(k[k.indexOf('-preset') + 1], 'p4'); assert.strictEqual(k.filter((x) => x === '-hwaccel').length, 2);
+    const x = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', resize: 720, tmpDir: OUT }).steps[0].args;
+    assert(!x.includes('-hwaccel'));
+    // Küçültmede her şey kartta: scale_cuda, döndürülmüşte çevirme küçük karede işlemcide
+    const g1 = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', resize: 720, encoder: 'nvenc', tmpDir: OUT });
+    assert.strictEqual(g1.quality, 'gpu'); const ga = g1.steps[0].args;
+    assert(ga.join(' ').includes('scale_cuda=1280:720')); assert(!ga.includes('-pix_fmt')); assert.strictEqual(ga[ga.indexOf('-preset') + 1], 'p1');
+    const g2 = F.buildExportPlan({ input: L, output: o('n.mp4'), info: rot, segments: [[0, 2]], quality: 'precise', resize: 720, encoder: 'nvenc', tmpDir: OUT }).steps[0].args.join(' ');
+    assert(g2.includes('scale_cuda=1280:720') && g2.includes('hwdownload') && g2.includes('transpose=') && g2.includes('-noautorotate'));
+    assert(g2.includes('-display_rotation 0 -noautorotate'), 'döndürme etiketi çıktıda kalmamalı');
+    assert(!ga.includes('-display_rotation')); assert.strictEqual(ga[ga.indexOf('-cq') + 1], '26');
+    // HEVC: orijinal boyutta cq 36/39, küçültmede 34/37 (kart yolu da normal yol da)
+    const cqOf = (x) => { const r = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', encoder: 'nvenc', tmpDir: OUT, ...x }).steps[0].args; return r[r.indexOf('-cq') + 1]; };
+    assert.strictEqual(cqOf({ compress: 'low' }), '39'); assert.strictEqual(cqOf({ compress: 'medium', resize: 720 }), '34');
+    assert.strictEqual(cqOf({ compress: 'low', resize: 720 }), '37'); assert.strictEqual(cqOf({ compress: 'medium', resize: 720, noGpuScale: true }), '34');
+    assert.notStrictEqual(F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', resize: 720, encoder: 'nvenc', noGpuScale: true, tmpDir: OUT }).quality, 'gpu');
+    assert.notStrictEqual(F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', resize: 720, crop: { x: 0, y: 0, w: 0.5, h: 1, ratio: null }, encoder: 'nvenc', tmpDir: OUT }).quality, 'gpu');
+    assert(F.nvencFailed('[h264_nvenc @ 0x1] Cannot load nvcuda.dll'));
+    assert(!F.nvencFailed('No such file or directory'));
+  });
+  // Akıllı kesim: 2 sn'de bir anahtar kare, B-kareli 20 sn'lik bir video üretilir
+  const GOP = o('gop.mp4');
+  // Üretim ve karşılaştırma sistemdeki ffmpeg ile (paketteki exe'de lavfi ve ssim yok)
+  execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+    '-t', '20', '-c:v', 'libx264', '-preset', 'veryfast', '-g', '60', '-bf', '2', '-pix_fmt', 'yuv420p', '-c:a', 'aac', GOP]);
+  const gop = await F.probe(FF, GOP);
+  const gopPackets = F.markIdr(F.parsePackets(execFileSync(FF, F.packetArgs(GOP)).toString()), F.parsePackets(execFileSync(FF, F.idrArgs(GOP)).toString()));
+  const frames = (f) => +execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', f]).toString().trim();
+  await t('akıllı kesim: paket listesi ve uygunluk', () => {
+    assert.strictEqual(gop.videoProfile, 'High'); assert.strictEqual(gop.pixFmt, 'yuv420p');
+    assert.strictEqual(gopPackets.key.filter(Boolean).length, 10);
+    assert(F.smartCutEligible({ info: gop, output: 'x.mp4', quality: 'precise' }));
+    assert(!F.smartCutEligible({ info: gop, output: 'x.mp4', quality: 'precise', resize: 720 }));
+    assert(!F.smartCutEligible({ info: gop, output: 'x.mp4', quality: 'precise', compress: 'low' }));
+    assert(!F.smartCutEligible({ info: { ...gop, rotation: 90 }, output: 'x.mp4', quality: 'precise' }));
+  });
+  await t('akıllı kesim: açık GOP videoda kullanılmaz, uzun paket listesi okunur', () => {
+    const og = o('opengop.mp4');
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30', '-t', '8', '-c:v', 'libx264', '-preset', 'veryfast',
+      '-g', '60', '-bf', '3', '-x264-params', 'open-gop=1:scenecut=0', '-pix_fmt', 'yuv420p', og]);
+    const pk = F.parsePackets(execFileSync(FF, F.packetArgs(og)).toString());
+    assert(F.openGop(pk)); assert(!F.openGop(gopPackets));
+    assert(F.openGop(F.markIdr(pk, F.parsePackets(execFileSync(FF, F.idrArgs(og)).toString()))), 'IDR süzmesinden sonra da açık GOP tanınmalı');
+    const plan = F.buildExportPlan({ input: og, output: o('x.mp4'), info: { ...gop, duration: 8 }, segments: [[1, 7]], quality: 'precise', packets: pk, tmpDir: OUT });
+    assert.notStrictEqual(plan.quality, 'smart');
+    const big = ['#tb 0: 1/30'].concat(Array.from({ length: 200000 }, (_, i) => `0, ${i}, ${i}, 1, 100, 0x0${i % 30 ? ', F=0x0' : ''}`)).join('\n');
+    assert.strictEqual(F.parsePackets(big).pts.length, 200000);
+  });
+  await run('akıllı kesim: intra-refresh videoda (anahtar kare işaretli ama IDR değil) kare eksilmez', (() => {
+    const ir = o('intrarefresh.mp4');
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30', '-t', '12', '-c:v', 'libx264', '-preset', 'veryfast',
+      '-g', '30', '-bf', '0', '-x264-params', 'intra-refresh=1', '-pix_fmt', 'yuv420p', ir]);
+    const raw = F.parsePackets(execFileSync(FF, F.packetArgs(ir)).toString());
+    const pk = F.markIdr(raw, F.parsePackets(execFileSync(FF, F.idrArgs(ir)).toString()));
+    assert(pk.key.filter(Boolean).length < raw.key.filter(Boolean).length, 'IDR olmayan anahtar kareler ayıklanmalı');
+    // tek IDR var: kopyalanacak gövde yok, normal yola gider
+    assert.notStrictEqual(F.buildExportPlan({ input: ir, output: o('x.mp4'), info: { ...gop, duration: 12, hasAudio: false }, segments: [[2.5, 10.2]], quality: 'precise', packets: pk, tmpDir: OUT }).quality, 'smart');
+    return { input: ir, output: o('ir.mp4'), info: { ...gop, duration: 12, hasAudio: false }, segments: [[2.5, 10.2]], quality: 'precise', packets: pk };
+  })(), { dur: 7.7 });
+  await t('akıllı kesim: intra-refresh çıktısı hassas kayıtla aynı sayıda kare', async () => {
+    // Not: girişte aramayla bu türde ffmpeg ilk birkaç kareyi hassas kayıtta da atar; önemli olan akıllı kesimin daha fazla kaybetmemesi
+    const pr = o('irp.mp4');
+    for (const st of F.buildExportPlan({ input: o('intrarefresh.mp4'), output: pr, info: { ...gop, duration: 12, hasAudio: false }, segments: [[2.5, 10.2]], quality: 'precise', tmpDir: OUT }).steps) await F.run(FF, st.args, { duration: st.duration });
+    assert.strictEqual(frames(o('ir.mp4')), frames(pr));
+  });
+  for (const [name, segs] of [['tek parça', [[3.4, 15.5]]], ['üç parça', [[0.5, 4.1], [6, 13.3], [15.2, 19]]]]) {
+    await run(`akıllı kesim: ${name}, kare sayısı tam`, { input: GOP, output: o(`ak-${segs.length}.mp4`), info: gop, segments: segs, quality: 'precise', packets: gopPackets }, { audio: true });
+    await t(`akıllı kesim: ${name}, gövde kopyalandı ve kareler hizalı`, async () => {
+      const plan = F.buildExportPlan({ input: GOP, output: o('x.mp4'), info: gop, segments: segs, quality: 'precise', packets: gopPackets, tmpDir: OUT });
+      assert.strictEqual(plan.quality, 'smart');
+      assert(plan.steps.some((st) => st.args.includes('copy')));
+      const want = Math.round(segs.reduce((s, [a, b]) => s + (b - a), 0) * 30);
+      assert.strictEqual(frames(o(`ak-${segs.length}.mp4`)), want);
+      // Hassas kayıtla kare kare aynı görüntü (kayma olsaydı benzerlik düşerdi)
+      const pr = o(`akp-${segs.length}.mp4`);
+      const tmpDir = fs.mkdtempSync(path.join(OUT, 'tmp-'));
+      for (const st of F.buildExportPlan({ input: GOP, output: pr, info: gop, segments: segs, quality: 'precise', tmpDir }).steps) await F.run(FF, st.args, { duration: st.duration });
+      require('child_process').spawnSync('ffmpeg', ['-hide_banner', '-i', o(`ak-${segs.length}.mp4`), '-i', pr, '-lavfi', 'ssim=stats_file=ss.txt', '-f', 'null', '-'], { cwd: OUT });
+      const min = Math.min(...fs.readFileSync(o('ss.txt'), 'utf8').trim().split('\n').map((l) => +l.match(/All:([0-9.]+)/)[1]));
+      assert(min > 0.98, `en düşük kare benzerliği ${min}`);
+    });
+  }
+  await run('hassas: 720p + düşük kalite', { input: L, output: o('k.mp4'), info: land, start: 1, end: 4, mode: 'keep', quality: 'precise', resize: 720, compress: 'low' }, { dur: 3, w: 1280, h: 720, audio: true });
   await run('HEVC kaynak: hassas tut', { input: path.join(M, 'hevc.mp4'), output: o('f.mp4'), info: hevc, start: 1, end: 3, mode: 'keep', quality: 'precise' }, { dur: 2, codec: 'h264' });
   await run('ProRes + Türkçe/tırnaklı ad: hassas', { input: tr, output: o("çıktı 'özel' #1.mp4"), info: prores, start: 0.5, end: 2.5, mode: 'keep', quality: 'precise' }, { dur: 2, w: 640 });
   await run('sessiz kaynak: çıkar', { input: path.join(M, 'noaudio.mp4'), output: o('g.mp4'), info: noa, start: 1, end: 2, mode: 'remove', quality: 'precise' }, { dur: 4, audio: false });
@@ -172,6 +310,13 @@ async function t(name, fn) {
   await t('HDR\'de kırmızı soluklaşmıyor', () => { assert(isRed(pixel(o('ov3.mp4'), 960, 540)), String(pixel(o('ov3.mp4'), 960, 540))); });
   await run('bindirme + döndürülmüş video', { input: path.join(M, 'rot.mp4'), output: o('ov4.mp4'), info: rot, start: 0, end: 2, mode: 'keep', quality: 'precise', overlay: path.join(M, 'overlay-rot.png') }, { dur: 2, w: 1080, h: 1920 });
   await t('döndürülmüş videoda kutu dik karede doğru yerde', () => { assert(isRed(pixel(o('ov4.mp4'), 540, 960))); });
+  await run('döndürülmüş: iki parça birleşir (dik kalır)', { input: path.join(M, 'rot.mp4'), output: o('r2.mp4'), info: rot, segments: [[0, 1], [2, 3]], quality: 'precise' }, { dur: 2, w: 1080, h: 1920 });
+  await t('yeniden kodlanan döndürülmüş videoda döndürme etiketi kalmaz (oynatıcı ikinci kez çevirmesin)', () => {
+    for (const f of ['e.mp4', 'ov4.mp4', 'r2.mp4']) {
+      const side = ffprobe(o(f)).side || [];
+      assert(!side.some((d) => d.rotation && Math.abs(d.rotation) % 360), `${f}: ${JSON.stringify(side)}`);
+    }
+  });
   await t('kare: bindirmeli PNG', async () => {
     const out = o('kare-ov.png');
     await F.run(FF, F.frameArgs({ input: L, time: 1, info: land, crop: null, output: out, overlay: OV }));

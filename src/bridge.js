@@ -147,11 +147,13 @@
   let exportJob = 0;
   let exportCanceled = false;
 
+  // NVIDIA ekran kartıyla kodlama: null = henüz denenmedi, true = çalışıyor, false = yok (işlemci kullanılır)
+  let nvencOk = null;
   async function exportVideo(opts) {
     const overwrite = !!opts.overwrite;
     if (overwrite) {
       const ext = P.extname(opts.input).toLowerCase();
-      const q = opts.crop || opts.resize ? 'precise' : opts.quality;
+      const q = opts.crop || opts.resize || opts.target || opts.shrink || (opts.compress && opts.compress !== 'high') ? 'precise' : opts.quality;
       if (q === 'precise' && ext === '.webm') {
         return { ok: false, error: 'WebM dosyasının üzerine hassas modda yazılamıyor. Farklı kaydet ile MP4 olarak kaydet.' };
       }
@@ -160,19 +162,31 @@
     } else if (P.same(opts.output, opts.input)) {
       return { ok: false, error: 'Farklı kaydette kaynak dosya seçilemez. Üzerine yazmak için Kaydet\'i kullan.' };
     }
+    sampleSeq++; kill(sampleJob); // boyut ölçümü kaydı yavaşlatmasın
     const tmpDir = await mkdtemp('is-');
     exportCanceled = false;
     let plan;
     try {
       if (opts.overlay) opts = { ...opts, overlay: await writeOverlay(opts.overlay, tmpDir) };
-      plan = C.buildExportPlan({ ...opts, tmpDir });
+      opts = { ...opts, canRotate: true }; // paketteki ffmpeg 8: -display_rotation var
+      if (C.smartCutEligible(opts)) {
+        // Akıllı kesim için anahtar kareleri oku (yalnız paket başlıkları; uzun videoda da birkaç saniye)
+        emit('export-progress', { p: 0, label: 'Anahtar kareler okunuyor' });
+        try {
+          const r = await capture(C.packetArgs(opts.input), { timeoutMs: 180000 });
+          const r2 = r.code === 0 ? await capture(C.idrArgs(opts.input), { timeoutMs: 180000 }) : null;
+          const packets = r2 && r2.code === 0 ? C.markIdr(C.parsePackets(r.stdout || ''), C.parsePackets(r2.stdout || '')) : null;
+          if (packets) opts = { ...opts, packets };
+        } catch (_) { /* olmazsa tamamı kodlanır */ }
+      }
+      plan = C.buildExportPlan({ ...opts, tmpDir, encoder: nvencOk === false ? 'x264' : 'nvenc' });
     } catch (e) {
       invoke('fs_remove_dir', { path: tmpDir }).catch(() => {});
       return { ok: false, error: errObj(e).message };
     }
-    const total = plan.steps.reduce((s, x) => s + x.duration, 0) || 1;
-    let done = 0;
-    try {
+    const runPlan = async () => {
+      const total = plan.steps.reduce((s, x) => s + x.duration, 0) || 1;
+      let done = 0;
       for (const step of plan.steps) {
         if (exportCanceled) throw Object.assign(new Error('İptal edildi'), { killed: true });
         if (step.writeFile) await invoke('fs_write_text', { path: step.writeFile.path, text: step.writeFile.content });
@@ -183,6 +197,39 @@
           onJob: (j) => { exportJob = j; }
         });
         done += step.duration;
+      }
+    };
+    try {
+      // NVIDIA kartı ya da sürücüsü yoksa aynı kaydı işlemciyle (x264) baştan yap ve bu oturumda bir daha deneme.
+      const runWithFallback = async () => {
+        const usesNvenc = plan.steps.some((st) => st.args.some((x) => /_nvenc$/.test(x)));
+        try {
+          await runPlan();
+          if (usesNvenc) nvencOk = true;
+        } catch (e) {
+          if (plan.quality === 'gpu' || !usesNvenc || exportCanceled || (e && e.killed) || !C.nvencFailed(e && e.stderr)) throw e; // kart yolu dışarıda normal NVENC yoluna döner
+          if (!nvencOk) nvencOk = false; // daha önce çalıştıysa yalnız bu kayıt için (ör. kartın kabul etmediği boyut) işlemciye geç
+          await remove(opts.output);
+          plan = C.buildExportPlan({ ...opts, tmpDir, encoder: 'x264' });
+          await runPlan();
+        }
+      };
+      try {
+        await runWithFallback();
+        if (plan.quality === 'smart') {
+          // Denetim: çıktıdaki kare sayısı beklenenden belirgin farklıysa (eksik kare) tam kodlamayla yeniden yap
+          emit('export-progress', { p: 1, label: 'Denetleniyor' });
+          const r = await capture(C.packetArgs(opts.output), { timeoutMs: 180000 });
+          const got = r.code === 0 ? C.parsePackets(r.stdout || '') : null;
+          if (!got || Math.abs(got.pts.length - plan.expectedFrames) > 2 * plan.steps.length) throw new Error('akıllı kesim denetimi');
+        }
+      } catch (e) {
+        // Akıllı kesim ya da tamamen kartta küçültme bu dosyada olmadıysa normal yoldan baştan yap.
+        if (!['smart', 'gpu'].includes(plan.quality) || exportCanceled || (e && e.killed)) throw e;
+        await remove(opts.output);
+        opts = { ...opts, packets: null, noGpuScale: true };
+        plan = C.buildExportPlan({ ...opts, tmpDir, encoder: nvencOk === false ? 'x264' : 'nvenc' });
+        await runWithFallback();
       }
       emit('export-progress', { p: 1, label: 'Bitti' });
       if (overwrite) {
@@ -203,6 +250,83 @@
       exportJob = 0;
       invoke('fs_remove_dir', { path: tmpDir }).catch(() => {});
     }
+  }
+
+  // ---- Tahmini boyut: seçili ayarlarla videonun üç yerinden 2'şer saniye gerçekten kodlanır ----
+  // Kaynağın bit hızından tahmin, kalite düşünce hiç tutmuyordu; kodlayıcının bu videoda ne yaptığını ölçmek gerekiyor.
+  let sampleJob = 0, sampleSeq = 0;
+  async function sampleBitrate(o) {
+    const seq = ++sampleSeq;
+    await kill(sampleJob);
+    // Örnekler kalan parçalardan alınır: çıktının %25, %50 ve %75'ine denk gelen kaynak anları
+    const kept = (o.segments && o.segments.length ? o.segments : [[0, o.info.duration]]).filter(([a, b]) => b > a);
+    const total = kept.reduce((s, [a, b]) => s + (b - a), 0);
+    const at = (x) => { for (const [a, b] of kept) { if (x <= b - a) return [a, b, a + x]; x -= b - a; } const l = kept[kept.length - 1]; return [l[0], l[1], l[1]]; };
+    const segs = total <= 8 ? kept.map((x) => x.slice()) : [0.25, 0.5, 0.75].map((f) => {
+      const [a, b, t] = at(total * f);
+      const s0 = Math.max(a, Math.min(t - 1, b - 2));
+      return [s0, Math.min(b, s0 + 2)];
+    });
+    const secs = segs.reduce((s, [a, b]) => s + (b - a), 0);
+    const dir = await mkdtemp('olcum-');
+    const out = P.join(dir, 'ornek' + (/^\.[a-z0-9]+$/i.test(o.ext || '') ? o.ext : '.mp4'));
+    try {
+      const attempt = async (noGpuScale) => {
+        const plan = C.buildExportPlan({ input: o.input, output: out, info: o.info, segments: segs, quality: 'precise',
+          crop: o.crop, resize: o.resize, compress: o.compress, mute: o.mute, canRotate: true, noGpuScale,
+          encoder: nvencOk === false ? 'x264' : 'nvenc', tmpDir: dir });
+        for (const st of plan.steps) {
+          if (seq !== sampleSeq) throw Object.assign(new Error('eski'), { stale: true });
+          if (st.writeFile) await invoke('fs_write_text', { path: st.writeFile.path, text: st.writeFile.content });
+          await run(st.args, { onJob: (j) => { sampleJob = j; } });
+        }
+        return plan.quality;
+      };
+      // Kayıttaki gibi: kart yolu bu videoda açılmazsa normal yoldan ölç
+      try { await attempt(false); } catch (e) { if (e.stale) return { ok: false, stale: true }; await attempt(true); }
+      const st = await invoke('fs_stat', { path: out });
+      if (!st || !st.size) return { ok: false };
+      return { ok: true, bps: st.size / secs };
+    } catch (e) {
+      return { ok: false };
+    } finally {
+      sampleJob = 0;
+      invoke('fs_remove_dir', { path: dir }).catch(() => {});
+    }
+  }
+
+  // ---- Hedef boyuta küçültme (sağ tık menüsü) ----
+  // percent: dosyayı yüzde kaç küçültmeli (25/50/75). Çıktı orijinalin yanına ad_kesit.mp4 olarak yazılır.
+  // Kodlayıcı bit hızını tam tutturamazsa (çok durağan ya da çok hareketli video) bit hızı düzeltilip yeniden denenir.
+  // opts: exportVideo seçenekleri + shrink (yüzde), size (kaynak bayt), base {w, h} (küçültmeden önceki çıktı boyutu).
+  // Hedef = kaynağın çıktıda kalan kısmı × (1 − shrink). Çözünürlük elle seçildiyse korunur, yoksa Kesit seçer.
+  async function exportToTarget(opts) {
+    const { info } = opts;
+    const outDur = opts.segments.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, info.duration) - a), 0) || info.duration;
+    const target = opts.size * (outDur / (info.duration || 1)) * (1 - opts.shrink / 100);
+    const userRes = opts.resize || 0;
+    let want = target, r = null, got = 0, lowQuality = false;
+    for (let i = 0; i < 3; i++) {
+      const tp = C.targetPlan(info, want, {
+        encoder: nvencOk === false ? 'x264' : 'nvenc', withAudio: info.hasAudio && !opts.mute,
+        width: opts.base && opts.base.w, height: opts.base && opts.base.h, duration: outDur, resize: userRes
+      });
+      lowQuality = tp.lowQuality;
+      r = await exportVideo({ ...opts, shrink: 0, compress: 'high', resize: tp.resize || userRes, target: tp.target });
+      if (!r.ok) return r;
+      const st = await invoke('fs_stat', { path: r.output }).catch(() => null);
+      got = st && st.size ? st.size : 0;
+      // Üstüne kaydedildiyse kaynak artık değişti: yeniden deneme yok
+      if (!got || got <= target * 1.03 || i === 2 || r.overwritten) break;
+      emit('export-progress', { p: 0, label: 'Boyut tutmadı, yeniden kodlanıyor' });
+      want *= (target / got) * 0.97;
+    }
+    return { ...r, size: got, target, lowQuality };
+  }
+  // Sağ tık menüsü: tüm video, orijinalin yanına ad_kesit.mp4
+  async function shrinkVideo({ input, info, size, percent }) {
+    const output = await uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + '_kesit', '.mp4');
+    return exportToTarget({ input, output, info, size, shrink: percent, segments: [[0, info.duration]], quality: 'precise' });
   }
 
   // ---- Yakınlaştırma ----
@@ -240,6 +364,7 @@
     emit(IMAGE_EXT.has(P.extname(p).toLowerCase()) ? 'open-image' : 'open-file', p);
   });
   T.event.listen('open-file', (e) => { if (e.payload) emit('open-file', e.payload); });
+  T.event.listen('pending-files', () => emit('pending-files'));
 
   // ---- Kapanırken bekleyen yedeği Geri Dönüşüm Kutusu'na gönder ----
   let beforeClose = null; // arayüz: kaydedilmemiş değişiklikleri sorar, false dönerse kapanmaz
@@ -252,7 +377,7 @@
 
   window.kesit = {
     nativeDrop: true,
-    initialFile: () => invoke('initial_file'),
+    takePending: () => invoke('take_pending'),
     openDialog: () => invoke('pick_video'),
 
     probe: async (file) => {
@@ -334,6 +459,9 @@
       uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + suffix, ext),
 
     exportVideo,
+    shrinkVideo,
+    exportToTarget,
+    sampleBitrate,
     cancelExport: async () => { exportCanceled = true; await kill(exportJob); },
 
     saveFrame: async (opts) => {
@@ -357,6 +485,7 @@
     pathForFile: () => '',
 
     onOpenFile: on('open-file'),
+    onPendingFiles: on('pending-files'),
     onOpenImage: on('open-image'),
     onBeforeClose: (fn) => { beforeClose = fn; },
     pickImage: () => invoke('pick_image'),

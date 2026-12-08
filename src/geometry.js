@@ -43,11 +43,20 @@
       outW = c.w; outH = c.h;
     }
     if (info.hdr) filters.push(TONEMAP);
-    if (resize && outW > 1080) {
-      const ratio = crop && crop.ratio ? crop.ratio : (outW * (info.sar || 1)) / outH;
-      const tw = 1080;
-      const th = even(Math.round(tw / ratio));
-      filters.push(`scale=${tw}:${th}:flags=lanczos`, 'setsar=1');
+    // resize: true = genişliği en çok 1080 px (Instagram); sayı = kısa kenarı en çok o kadar (1080p, 720p, 480p)
+    const ratio = crop && crop.ratio ? crop.ratio : (outW * (info.sar || 1)) / outH;
+    let tw = 0, th = 0;
+    if (resize === true) {
+      if (outW > 1080) { tw = 1080; th = even(Math.round(tw / ratio)); }
+    } else if (typeof resize === 'number' && resize > 0) {
+      const dispW = outH * ratio;
+      if (Math.min(dispW, outH) > resize + 1) {
+        if (dispW >= outH) { th = even(resize); tw = even(Math.round(th * ratio)); }
+        else { tw = even(resize); th = even(Math.round(tw / ratio)); }
+      }
+    }
+    if (tw) {
+      filters.push(`scale=${tw}:${th}:flags=bicubic`, 'setsar=1'); // bicubic: lanczos kadar net (SSIM aynı), daha hızlı
       outW = tw; outH = th;
     }
     return { vf: filters.join(','), outW, outH };
