@@ -173,7 +173,8 @@
         emit('export-progress', { p: 0, label: 'Anahtar kareler okunuyor' });
         try {
           const r = await capture(C.packetArgs(opts.input), { timeoutMs: 180000 });
-          const packets = r.code === 0 ? C.parsePackets(r.stdout || '') : null;
+          const r2 = r.code === 0 ? await capture(C.idrArgs(opts.input), { timeoutMs: 180000 }) : null;
+          const packets = r2 && r2.code === 0 ? C.markIdr(C.parsePackets(r.stdout || ''), C.parsePackets(r2.stdout || '')) : null;
           if (packets) opts = { ...opts, packets };
         } catch (_) { /* olmazsa tamamı kodlanır */ }
       }
@@ -214,6 +215,13 @@
       };
       try {
         await runWithFallback();
+        if (plan.quality === 'smart') {
+          // Denetim: çıktıdaki kare sayısı beklenenden belirgin farklıysa (eksik kare) tam kodlamayla yeniden yap
+          emit('export-progress', { p: 1, label: 'Denetleniyor' });
+          const r = await capture(C.packetArgs(opts.output), { timeoutMs: 180000 });
+          const got = r.code === 0 ? C.parsePackets(r.stdout || '') : null;
+          if (!got || Math.abs(got.pts.length - plan.expectedFrames) > 2 * plan.steps.length) throw new Error('akıllı kesim denetimi');
+        }
       } catch (e) {
         // Akıllı kesim bu dosyada olmadıysa videonun tamamını kodlayarak baştan yap.
         if (plan.quality !== 'smart' || exportCanceled || (e && e.killed)) throw e;

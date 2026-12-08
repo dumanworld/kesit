@@ -131,7 +131,7 @@ async function t(name, fn) {
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
     '-t', '20', '-c:v', 'libx264', '-preset', 'veryfast', '-g', '60', '-bf', '2', '-pix_fmt', 'yuv420p', '-c:a', 'aac', GOP]);
   const gop = await F.probe(FF, GOP);
-  const gopPackets = F.parsePackets(execFileSync(FF, F.packetArgs(GOP)).toString());
+  const gopPackets = F.markIdr(F.parsePackets(execFileSync(FF, F.packetArgs(GOP)).toString()), F.parsePackets(execFileSync(FF, F.idrArgs(GOP)).toString()));
   const frames = (f) => +execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames', '-of', 'csv=p=0', f]).toString().trim();
   await t('akıllı kesim: paket listesi ve uygunluk', () => {
     assert.strictEqual(gop.videoProfile, 'High'); assert.strictEqual(gop.pixFmt, 'yuv420p');
@@ -151,6 +151,21 @@ async function t(name, fn) {
     assert.notStrictEqual(plan.quality, 'smart');
     const big = ['#tb 0: 1/30'].concat(Array.from({ length: 200000 }, (_, i) => `0, ${i}, ${i}, 1, 100, 0x0${i % 30 ? ', F=0x0' : ''}`)).join('\n');
     assert.strictEqual(F.parsePackets(big).pts.length, 200000);
+  });
+  await run('akıllı kesim: intra-refresh videoda (anahtar kare işaretli ama IDR değil) kare eksilmez', (() => {
+    const ir = o('intrarefresh.mp4');
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=30', '-t', '12', '-c:v', 'libx264', '-preset', 'veryfast',
+      '-g', '30', '-bf', '0', '-x264-params', 'intra-refresh=1', '-pix_fmt', 'yuv420p', ir]);
+    const raw = F.parsePackets(execFileSync(FF, F.packetArgs(ir)).toString());
+    const pk = F.markIdr(raw, F.parsePackets(execFileSync(FF, F.idrArgs(ir)).toString()));
+    assert(pk.key.filter(Boolean).length < raw.key.filter(Boolean).length, 'IDR olmayan anahtar kareler ayıklanmalı');
+    return { input: ir, output: o('ir.mp4'), info: { ...gop, duration: 12, hasAudio: false }, segments: [[2.5, 10.2]], quality: 'precise', packets: pk };
+  })(), { dur: 7.7 });
+  await t('akıllı kesim: intra-refresh çıktısı hassas kayıtla aynı sayıda kare', async () => {
+    // Not: girişte aramayla bu türde ffmpeg ilk birkaç kareyi hassas kayıtta da atar; önemli olan akıllı kesimin daha fazla kaybetmemesi
+    const pr = o('irp.mp4');
+    for (const st of F.buildExportPlan({ input: o('intrarefresh.mp4'), output: pr, info: { ...gop, duration: 12, hasAudio: false }, segments: [[2.5, 10.2]], quality: 'precise', tmpDir: OUT }).steps) await F.run(FF, st.args, { duration: st.duration });
+    assert.strictEqual(frames(o('ir.mp4')), frames(pr));
   });
   for (const [name, segs] of [['tek parça', [[3.4, 15.5]]], ['üç parça', [[0.5, 4.1], [6, 13.3], [15.2, 19]]]]) {
     await run(`akıllı kesim: ${name}, kare sayısı tam`, { input: GOP, output: o(`ak-${segs.length}.mp4`), info: gop, segments: segs, quality: 'precise', packets: gopPackets }, { audio: true });

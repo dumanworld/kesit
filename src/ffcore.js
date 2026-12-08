@@ -119,6 +119,15 @@
   }
   // Video paketlerinin listesi (zaman ve anahtar kare bilgisi); ffprobe olmadan.
   const packetArgs = (input) => ['-hide_banner', '-loglevel', 'error', '-i', input, '-map', '0:v:0', '-c', 'copy', '-f', 'framecrc', '-'];
+  // Yalnız gerçek IDR kareleri (NAL türü 5) geçer. "Anahtar kare" işaretli her paket IDR değildir (intra-refresh,
+  // kurtarma noktaları); gövde yalnız IDR'den kopyalanabilir.
+  const idrArgs = (input) => ['-hide_banner', '-loglevel', 'error', '-i', input, '-map', '0:v:0', '-c', 'copy', '-bsf:v', 'filter_units=pass_types=5', '-f', 'framecrc', '-'];
+  // packets.key'i yalnız IDR olan paketlerle sınırlar (idr: parsePackets(idrArgs çıktısı)); ham zamanlarla eşlenir.
+  function markIdr(packets, idr) {
+    if (!packets || !idr) return null;
+    const set = new Set(idr.pts.map((t) => Math.round((t + idr.p0) * 1e4)));
+    return { ...packets, key: packets.key.map((k, i) => k && set.has(Math.round((packets.pts[i] + packets.p0) * 1e4))) };
+  }
   // framecrc çıktısı → { pts: [saniye, kod çözme sırasıyla, ilk kare 0], key: [anahtar kare mi] }
   function parsePackets(text) {
     const tb = text.match(/#tb 0: (\d+)\/(\d+)/);
@@ -134,7 +143,7 @@
     }
     if (!pts.length) return null;
     let p0 = Infinity; for (const t of pts) if (t < p0) p0 = t; // Math.min(...) uzun videoda yığını taşırır
-    return { pts: pts.map((t) => t - p0), key };
+    return { pts: pts.map((t) => t - p0), key, p0 };
   }
   const fmt6 = (n) => (Math.max(0, n)).toFixed(6);
   // Açık GOP: anahtar kareden sonra çözülüp ondan önce gösterilen kare varsa, o kare bir önceki GOP'a dayanır;
@@ -198,7 +207,9 @@
     const outDuration = segments.reduce((s, [a, b]) => s + (b - a), 0);
     args.push('-c:v', 'copy', '-movflags', '+faststart', ...PROGRESS, output);
     steps.push({ args, duration: outDuration * 0.2, label: 'Birleştiriliyor', writeFile: { path: list, content: listText } });
-    return { steps, tmpFiles };
+    // Kayıttan sonra denetim için: çıktıda olması gereken kare sayısı (kaynakta bu aralıklara düşen paketler)
+    const expectedFrames = segments.reduce((s, [a, b]) => s + packets.pts.filter((t) => t >= a - eps && t < b - eps).length, 0);
+    return { steps, tmpFiles, expectedFrames };
   }
 
   // Dışa aktarma planı: sırayla çalıştırılacak ffmpeg adımları.
@@ -255,7 +266,7 @@
     if (quality === 'precise' && opts.packets && smartCutEligible(opts) && !openGop(opts.packets)) {
       const sc = smartCutSteps(opts, segments, withAudio);
       steps.push(...sc.steps); tmpFiles.push(...sc.tmpFiles);
-      return { steps, tmpFiles, outDuration, outW, outH, quality: 'smart' };
+      return { steps, tmpFiles, outDuration, outW, outH, quality: 'smart', expectedFrames: sc.expectedFrames };
     }
     if (quality === 'precise') {
       // NVIDIA kartı kullanılırken video da kartta çözülür (NVDEC), kareler işlemciye alınıp filtrelenir.
@@ -402,7 +413,7 @@
   const nvencFailed = (stderr) => /nvenc|nvcuda|cuda|OpenEncodeSession|No capable devices|Error (while )?opening encoder|Could not open encoder/i.test(stderr || '');
 
   return {
-    nvencFailed, parseProbe, buildExportPlan, smartCutEligible, packetArgs, parsePackets, openGop, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
+    nvencFailed, parseProbe, buildExportPlan, smartCutEligible, packetArgs, idrArgs, markIdr, parsePackets, openGop, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
     probeError: (stderr) => /No such file|Invalid data found|could not find codec|Permission denied/i.test(stderr) && !/Duration:/.test(stderr)
   };
 });
