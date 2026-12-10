@@ -1,4 +1,4 @@
-﻿Kesit - hızlı video kesme ve kırpma
+Kesit - hızlı video kesme ve kırpma
 
 İki seçenek var:
 - Kesit-kurulum.exe: yönetici izni istemeden kurar, Başlat menüsüne ekler.
@@ -58,6 +58,7 @@ P                sonucu önizle
 Ctrl+Z / Ctrl+Y  geri al / yinele
 Ctrl+O / Ctrl+W  video aç / kapat
 Ctrl+S           kaydet (aynı klasöre yeni dosya, orijinal değişmez)
+Ctrl+Alt+S       orijinalin üstüne kaydet (hemen ardından geri alınabilir)
 Ctrl+Shift+S     farklı kaydet
 Ctrl + / Ctrl -  yakınlaştır / uzaklaştır (Ctrl 0 sıfırlar)
 

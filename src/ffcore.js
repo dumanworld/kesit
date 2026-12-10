@@ -18,12 +18,14 @@
     const info = {
       duration: 0, width: 0, height: 0, codedWidth: 0, codedHeight: 0,
       rotation: 0, fps: 30, sar: 1, hdr: false, hasVideo: false, hasAudio: false,
-      videoCodec: '', videoProfile: '', pixFmt: '', audioCodec: '', format: ''
+      videoCodec: '', videoProfile: '', pixFmt: '', audioCodec: '', format: '', start: 0
     };
     const fm = text.match(/Input #0, ([^,\s]+)/);
     if (fm) info.format = fm[1];
     const d = text.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
     if (d) info.duration = (+d[1]) * 3600 + (+d[2]) * 60 + parseFloat(d[3]);
+    const st = text.match(/Duration:.*?start:\s*(-?\d+(?:\.\d+)?)/);
+    if (st) info.start = parseFloat(st[1]);
 
     const lines = text.split(/\r?\n/);
     let vIdx = -1;
@@ -90,8 +92,46 @@
   const HEVC_OUT = new Set(['.mp4', '.mov', '.mkv']);
   const useHevc = (compress, encoder, output) => encoder === 'nvenc' && !!compress && compress !== 'high' &&
     HEVC_OUT.has(path.extname(output || '.mp4').toLowerCase());
-  function encodeArgs(withAudio, hdr, compress, encoder, scaled, output, small = scaled, target = null) {
+  // ---- Kalite aşamaları (tek satır: Orijinal / Yüksek / Orta / Düşük / Çok düşük) ----
+  // Önce kalite: her aşamanın bir H.265 cq aralığı var. Kesit 3 kısa örnekle boyutu ölçer ve cq'yu aşamanın
+  // yaklaşık hedefine (kaynağın ~%80/60/40/20'si) doğru kaydırır; aralığın dışına çıkmaz. Şişkin videoda hedefin
+  // altında kalır (kalite düşmez), zaten sıkıştırılmış videoda hedefe varamaz (görüntü bozulmaz, daha az küçülür).
+  // Aralıklar Kaan'ın bilgisayarında 6 videoda VMAF ile ölçüldü (2026-12-08). Normal videoda kalan boyut / VMAF:
+  // Yüksek ~%77/97, Orta ~%59/95, Düşük ~%39/92, Çok düşük ~%23/80; şişkin telefon videosu %38→%12 (VMAF 99→94).
+  // Çözünürlük kendiliğinden düşürülmez: aynı boyutta çoğu videoda 2–32 VMAF puanı daha kötüydü (elle seçilebilir).
+  // ab: ses bit hızı. cq: H.265 10 bit (NVENC). H.264 NVENC'te aynı kalite için cq − 2; x264'te crf = cq − 11 (ölçülmedi).
+  const LEVELS = {
+    high: { ratio: 0.8, lo: 26, hi: 32, start: 29, ab: '192k' },
+    medium: { ratio: 0.6, lo: 29, hi: 35, start: 32, ab: '160k' },
+    low: { ratio: 0.4, lo: 32, hi: 38, start: 35, ab: '128k' },
+    vlow: { ratio: 0.2, lo: 35, hi: 42, start: 38, ab: '96k' }
+  };
+  const CQ_STEP = 0.111; // cq bir artınca boyut ~%11 küçülür (medyan; H.265 −%11,1, H.264 −%11,5)
+  // Ölçülen boyuttan (start cq'da) hedefe varmak için cq
+  function levelCq(level, measuredBytes, targetBytes) {
+    const L = LEVELS[level];
+    if (!L) return 0;
+    if (!(measuredBytes > 0) || !(targetBytes > 0)) return L.start;
+    const d = Math.round(Math.log(measuredBytes / targetBytes) / -Math.log(1 - CQ_STEP));
+    return Math.max(L.lo, Math.min(L.hi, L.start + d));
+  }
+  function levelArgs(withAudio, hdr, encoder, output, scaled, level, cq) {
+    const L = LEVELS[level];
+    const hevc = encoder === 'nvenc' && HEVC_OUT.has(path.extname(output || '.mp4').toLowerCase());
+    const a = hevc
+      ? ['-c:v', 'hevc_nvenc', '-tag:v', 'hvc1', '-preset', 'p1', '-rc', 'vbr', '-cq', String(cq), '-b:v', '0', '-pix_fmt', 'p010le']
+      : encoder === 'nvenc'
+        ? ['-c:v', 'h264_nvenc', '-preset', scaled ? 'p4' : 'p1', '-rc', 'vbr', '-cq', String(cq - 2), '-b:v', '0', '-pix_fmt', 'yuv420p']
+        : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(Math.max(16, cq - 11)), '-pix_fmt', 'yuv420p'];
+    if (hdr) a.push('-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709');
+    if (withAudio) a.push('-c:a', 'aac', '-b:a', L.ab); else a.push('-an');
+    a.push('-movflags', '+faststart');
+    return a;
+  }
+
+  function encodeArgs(withAudio, hdr, compress, encoder, scaled, output, small = scaled, target = null, lv = null) {
     const c = COMPRESS[compress] || COMPRESS.high;
+    if (lv && LEVELS[lv.level]) return levelArgs(withAudio, hdr, encoder, output, scaled, lv.level, lv.cq || LEVELS[lv.level].start);
     if (target) return targetArgs(withAudio, hdr, encoder, output, target);
     const a = useHevc(compress, encoder, output)
       ? ['-c:v', 'hevc_nvenc', '-tag:v', 'hvc1', '-preset', 'p1', '-rc', 'vbr', '-cq', String(small ? c.hqs : c.hq), '-b:v', '0', '-pix_fmt', 'p010le']
@@ -143,6 +183,8 @@
     return a;
   }
 
+  const lvOf = (opts) => (opts.level && LEVELS[opts.level] ? { level: opts.level, cq: opts.cq } : null);
+
   const PROGRESS = ['-progress', 'pipe:1', '-nostats'];
 
   // Hassas kayıt yerine akış kopyalamaya geçmek güvenli mi: hedef kap bu kodekleri sorunsuz taşıyabilmeli.
@@ -157,6 +199,17 @@
   // Görüntüye dokunulmuyorsa (kırpma, küçültme, kalite, çizim, HDR yok) yalnız kesim noktasından sonraki ilk anahtar
   // kareye kadar olan kısa bölüm kodlanır; anahtar kareden anahtar kareye olan gövde olduğu gibi kopyalanır.
   // Kesim yine kare doğruluğunda olur, gövde kayıpsız kalır ve uzun videolarda kayıt birkaç kat hızlanır.
+  // ---- Hız (kayıtta uygulanır, önizlemede değil) ----
+  // Görüntü setpts ile, ses atempo ile (perde değişmez). atempo'lar 0,5–2 aralığında zincirlenir.
+  // Kare hızı kaynağınki kalır (-fps_mode cfr): hızlıda kareler atlanır, yavaşta tekrarlanır.
+  const speedOf = (opts) => (opts && opts.speed > 0 && Math.abs(opts.speed - 1) > 1e-3 ? +opts.speed : 1);
+  function atempoChain(s) {
+    const f = [];
+    while (s > 2 + 1e-9) { f.push(2); s /= 2; }
+    while (s < 0.5 - 1e-9) { f.push(0.5); s /= 0.5; }
+    f.push(+s.toFixed(6));
+    return f.map((x) => `atempo=${x}`).join(',');
+  }
   const SMART_PROFILES = { High: 'high', Main: 'main', 'Constrained Baseline': 'baseline', Baseline: 'baseline' };
   function smartCutEligible(opts) {
     const { info } = opts;
@@ -164,7 +217,7 @@
     if (!/^yuvj?420p$/.test(info.pixFmt) || info.hdr || !COPY_SAFE_FORMAT.has(info.format)) return false;
     if (!MOV_LIKE.has(path.extname(opts.output || '').toLowerCase())) return false;
     if (info.rotation && !opts.canRotate) return false; // döndürme etiketini yazmak için ffmpeg 7+ (-display_rotation) gerekir
-    if (opts.quality === 'fast' || opts.crop || opts.resize || opts.overlay || opts.target || (opts.compress && opts.compress !== 'high')) return false;
+    if (opts.quality === 'fast' || opts.crop || opts.resize || opts.overlay || opts.target || opts.level || speedOf(opts) !== 1 || (opts.compress && opts.compress !== 'high')) return false;
     return !videoFilter(opts).vf;
   }
   // Video paketlerinin listesi (zaman ve anahtar kare bilgisi); ffprobe olmadan.
@@ -273,7 +326,17 @@
     const end = Math.max(start, Math.min(opts.end, D));
     const withAudio = info.hasAudio && !opts.mute;
     const compressed = !!opts.compress && opts.compress !== 'high';
-    const needsEncode = !!opts.crop || !!opts.resize || !!opts.overlay || compressed || !!opts.target;
+    const speed = speedOf(opts);
+    const needsEncode = !!opts.crop || !!opts.resize || !!opts.overlay || compressed || !!opts.target || !!(opts.level && LEVELS[opts.level]) || speed !== 1;
+    // Varsayılan H.264: her yerde açılır (WhatsApp HEVC'yi "desteklenmiyor" diye reddediyordu). HEVC yalnız opts.hevc ile.
+    // Kodek seçimi yalnız uzantıya bakar; '.h264' uzantısı HEVC dışı yola düşürür.
+    const encOut = opts.hevc && !opts.h264 ? output : '.h264';
+    const spV = speed !== 1 ? `setpts=PTS/${speed}` : '';
+    const spA = speed !== 1 ? atempoChain(speed) : '';
+    const spOut = speed !== 1 ? ['-fps_mode:v', 'cfr'] : [];
+    const spJoin = (vf) => [vf, spV].filter(Boolean).join(',');
+    // filter_complex'in sonundaki [v] çıkışına hız eklenir
+    const spTail = (fc) => (spV ? fc.replace(/\[v\]$/, '[vs]') + `;[vs]${spV}[v]` : fc);
     let quality = needsEncode ? 'precise' : opts.quality;
     const { vf, outW, outH } = videoFilter(opts);
     const scaled = /scale=/.test(vf);
@@ -307,14 +370,17 @@
     const whole = segments.length === 1 && segments[0][0] <= EPS && segments[0][1] >= D - EPS;
     if (quality === 'precise' && whole && !needsEncode && !vf && canCopyTo(info, withAudio, path.extname(output).toLowerCase())) quality = 'fast';
 
-    const outDuration = segments.reduce((s, [a, b]) => s + (b - a), 0);
+    const outDuration = segments.reduce((s, [a, b]) => s + (b - a), 0) / speed;
     const ext = path.extname(output).toLowerCase();
     const movflags = MOV_LIKE.has(ext) ? ['-movflags', '+faststart'] : [];
     const mapA = withAudio ? ['-map', '0:a:0?'] : [];
     const steps = [];
     const tmpFiles = [];
 
-    if (quality === 'precise' && opts.packets && smartCutEligible(opts) && !openGop(opts.packets)) {
+    // Düzenleme listesi (edit list) olan dosyada (ör. başı kopyalanarak kesilmiş) paket zamanları görünen başlangıçla
+    // örtüşmez; kopyalanan gövde sesten kayıyordu (Kaan'ın bilgisayarında 2,73 sn). Böyle dosyada akıllı kesim yok.
+    const editList = opts.packets && Math.abs(opts.packets.p0 - (info.start || 0)) > 1.5 / (info.fps || 30);
+    if (quality === 'precise' && opts.packets && !editList && smartCutEligible(opts) && !openGop(opts.packets)) {
       const sc = smartCutSteps(opts, segments, withAudio);
       // Kodlanacak kısım toplamın yarısını aşıyorsa (anahtar kare seyrek ya da yok) akıllı kesim kazandırmaz:
       // tamamı ekran kartıyla kodlanmak üzere normal yola geçilir.
@@ -334,19 +400,20 @@
       const sw = swap ? outH : outW, sh = swap ? outW : outH;
       const rot = { 90: ',transpose=1', 270: ',transpose=2', 180: ',hflip,vflip' }[info.rotation] || '';
       const download = !!rot || segments.length > 1; // tek parça ve döndürme yoksa kareler kartta kalır
-      const hevc = useHevc(opts.compress, 'nvenc', output);
+      const hevc = useHevc(opts.compress, 'nvenc', encOut) || (!!lvOf(opts) && HEVC_OUT.has(path.extname(encOut).toLowerCase()));
       const pf = hevc ? 'p010le' : 'yuv420p'; // HEVC 10 bit
       const scale = `scale_cuda=${sw}:${sh}:interp_algo=bicubic:format=${pf}`;
       const chain = download ? `${scale},hwdownload,format=${pf}${rot},setsar=1` : `${scale},setsar=1`;
       // -display_rotation 0: döndürme etiketi çıktıya taşınmasın (görüntüyü biz çeviriyoruz, oynatıcı ikinci kez çevirmesin)
       const hwIn = ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', ...(info.rotation ? ['-display_rotation', '0'] : []), '-noautorotate'];
-      const enc = encodeArgs(withAudio, false, opts.compress, 'nvenc', false, output, true, opts.target) /* p1: kart yolunda p4 darboğaz (41x), p1 73x */
+      const enc = encodeArgs(withAudio, false, opts.compress, 'nvenc', false, encOut, true, opts.target, lvOf(opts)) /* p1: kart yolunda p4 darboğaz (41x), p1 73x */
         // H.264'te p1 + kartta küçültme aynı cq'da dosyayı ~%16 büyütüyor; cq bir artırılınca fark %3'e iniyor. HEVC'de gerekmez.
         .map((x, i, A) => (A[i - 1] === '-cq' && !hevc ? String(+x + 1) : x)).filter((x, i, A) => download || (x !== '-pix_fmt' && A[i - 1] !== '-pix_fmt'));
       const args = ['-y', '-hide_banner'];
       if (segments.length === 1) {
         const [a, b] = segments[0];
-        args.push(...hwIn, '-ss', fmt(a), '-i', input, '-t', fmt(b - a), '-map', '0:v:0', ...mapA, '-vf', chain);
+        args.push(...hwIn, '-ss', fmt(a), '-i', input, '-t', fmt((b - a) / speed), '-map', '0:v:0', ...mapA, '-vf', spJoin(chain));
+        if (withAudio && spA) args.push('-af', spA);
       } else {
         const n = segments.length;
         for (const [a, b] of segments) { args.push(...hwIn); if (a > 0) args.push('-ss', fmt(a)); args.push('-t', fmt(b - a), '-i', input); }
@@ -356,11 +423,12 @@
           if (withAudio) fc += `[${i}:a:0]asetpts=PTS-STARTPTS[a${i}];`;
           ins += withAudio ? `[v${i}][a${i}]` : `[v${i}]`;
         }
-        fc += withAudio ? `${ins}concat=n=${n}:v=1:a=1[v][a]` : `${ins}concat=n=${n}:v=1:a=0[v]`;
+        fc += withAudio ? `${ins}concat=n=${n}:v=1:a=1[vx][ac];[ac]${spA || 'anull'}[a];` : `${ins}concat=n=${n}:v=1:a=0[vx];`;
+        fc += `[vx]${spV || 'null'}[v]`;
         args.push('-filter_complex', fc, '-map', '[v]');
         if (withAudio) args.push('-map', '[a]');
       }
-      args.push(...enc, ...PROGRESS, output);
+      args.push(...enc, ...spOut, ...PROGRESS, output);
       steps.push({ args, duration: outDuration, label: 'Kodlanıyor' });
       return { steps, tmpFiles, outDuration, outW, outH, quality: 'gpu' };
     }
@@ -376,13 +444,14 @@
         const [a, b] = segments[0];
         const args = ['-y', '-hide_banner', ...hw, '-ss', fmt(a), '-i', input];
         if (opts.overlay) {
-          args.push('-i', opts.overlay, '-t', fmt(b - a), '-filter_complex', overlayGraph('[0:v:0]', '[1:v]', opts), '-map', '[v]', ...mapA);
+          args.push('-i', opts.overlay, '-t', fmt((b - a) / speed), '-filter_complex', spTail(overlayGraph('[0:v:0]', '[1:v]', opts)), '-map', '[v]', ...mapA);
         } else {
-          args.push('-t', fmt(b - a), '-map', '0:v:0', ...mapA);
-          if (vf) args.push('-vf', vf);
+          args.push('-t', fmt((b - a) / speed), '-map', '0:v:0', ...mapA);
+          if (spJoin(vf)) args.push('-vf', spJoin(vf));
         }
-        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, output, scaled, opts.target), ...PROGRESS, output);
-        steps.push({ args, duration: b - a, label: 'Kodlanıyor' });
+        if (withAudio && spA) args.push('-af', spA);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, encOut, scaled, opts.target, lvOf(opts)), ...spOut, ...PROGRESS, output);
+        steps.push({ args, duration: (b - a) / speed, label: 'Kodlanıyor' });
       } else {
         // Her parça ayrı bir giriş olarak açılır ve concat ile birleştirilir (2 ya da daha çok parça).
         const n = segments.length;
@@ -399,11 +468,11 @@
           if (withAudio) fc += `[${i}:a:0]asetpts=PTS-STARTPTS[a${i}];`;
           ins += withAudio ? `[v${i}][a${i}]` : `[v${i}]`;
         }
-        fc += withAudio ? `${ins}concat=n=${n}:v=1:a=1[vc][a];` : `${ins}concat=n=${n}:v=1:a=0[vc];`;
-        fc += opts.overlay ? overlayGraph('[vc]', `[${n}:v]`, opts) : `[vc]${vf || 'null'}[v]`;
+        fc += withAudio ? `${ins}concat=n=${n}:v=1:a=1[vc][ac];[ac]${spA || 'anull'}[a];` : `${ins}concat=n=${n}:v=1:a=0[vc];`;
+        fc += spTail(opts.overlay ? overlayGraph('[vc]', `[${n}:v]`, opts) : `[vc]${vf || 'null'}[v]`);
         args.push('-filter_complex', fc, '-map', '[v]');
         if (withAudio) args.push('-map', '[a]');
-        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, output, scaled, opts.target), ...PROGRESS, output);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, encOut, scaled, opts.target, lvOf(opts)), ...spOut, ...PROGRESS, output);
         steps.push({ args, duration: outDuration, label: 'Kodlanıyor' });
       }
     } else {
@@ -509,7 +578,7 @@
   const nvencFailed = (stderr) => /nvenc|nvcuda|cuda|OpenEncodeSession|No capable devices|Error (while )?opening encoder|Could not open encoder/i.test(stderr || '');
 
   return {
-    nvencFailed, parseProbe, targetPlan, buildExportPlan, smartCutEligible, packetArgs, idrArgs, markIdr, parsePackets, openGop, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
+    nvencFailed, parseProbe, targetPlan, atempoChain, LEVELS, levelCq, buildExportPlan, smartCutEligible, packetArgs, idrArgs, markIdr, parsePackets, openGop, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
     probeError: (stderr) => /No such file|Invalid data found|could not find codec|Permission denied/i.test(stderr) && !/Duration:/.test(stderr)
   };
 });

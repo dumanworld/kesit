@@ -109,8 +109,33 @@ kbd {
   font: 400 11px/14px var(--font); color: var(--text-2); text-align: center;
 }
 
-/* ---------- Düzen: araç çubuğu / sahne / alt şerit ---------- */
-.app { height: 100vh; display: grid; grid-template-rows: 52px minmax(0, 1fr) auto; }
+/* ---------- Düzen: başlık çubuğu / araç çubuğu / sahne / alt şerit ---------- */
+.app { height: 100vh; display: grid; grid-template-rows: 32px 52px minmax(0, 1fr) auto; }
+
+.titlebar {
+  height: 32px; display: flex; align-items: center; justify-content: space-between;
+  padding-left: 12px; background: transparent; user-select: none;
+}
+.tb-brand {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  pointer-events: none; transition: opacity 120ms ease-out;
+}
+:root.unfocused .tb-brand { opacity: .6; }
+.tb-icon { width: 16px; height: 16px; flex: none; }
+.tb-title { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb-controls { display: flex; height: 32px; flex: none; }
+.tb-btn {
+  width: 46px; height: 32px; padding: 0; border: 0; background: transparent; color: var(--text);
+  display: grid; place-items: center; transition: background-color 80ms ease-out, color 80ms ease-out;
+}
+.tb-btn:hover { background: var(--hover); }
+.tb-btn:active { background: var(--pressed); }
+.tb-btn.close:hover { background: #c42b1c; color: #ffffff; }
+.tb-btn.close:active { background: #b02518; color: #ffffff; }
+.tb-btn svg { width: 10px; height: 10px; }
+#btnWinMax .i-restore { display: none; }
+#btnWinMax.maximized .i-max { display: none; }
+#btnWinMax.maximized .i-restore { display: block; }
 
 /* ---------- Kontroller ---------- */
 .btn {
@@ -535,7 +560,7 @@ body.dragging .drop-hint { display: flex; }
 /* Oynatma başının üstünde anlık saniye */
 .ph-time {
   opacity: 0; transition: opacity 80ms;
-  position: absolute; top: 5px; left: 50%; transform: translateX(-50%);
+  position: absolute; top: -1px; left: 50%; transform: translateX(-50%);
   padding: 0 7px; border-radius: 10px; background: var(--text); color: var(--bg);
   font-size: 12px; line-height: 20px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
@@ -966,17 +991,10 @@ body.dragging .drop-hint { display: flex; }
 .edit-dock .ratio-wrap .ratiomenu { left: -3px; bottom: calc(100% + 9px); }
 
 /* ---------- 25. tur: tasarım incelemesi düzeltmeleri ---------- */
-/* Dışa aktarma sesi: önizleme sesiyle karışmasın diye yazılı anahtar */
-#btnMute {
-  width: auto; height: 28px; padding: 0 10px 0 7px; gap: 5px;
-  display: inline-flex; align-items: center;
-  border-radius: 14px; border: 1px solid var(--btn-stroke); border-bottom-color: var(--btn-stroke-bottom);
-  background: var(--btn-bg); color: var(--text); font-size: 12px; font-weight: 500;
-}
-#btnMute:hover:not(:disabled) { background: var(--btn-bg-hover); }
-#btnMute svg { width: 15px; height: 15px; }
-#btnMute.muted { color: var(--danger); background: color-mix(in srgb, var(--danger) 8%, var(--btn-bg)); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
-#btnMute:disabled { color: var(--text-disabled); background: transparent; }
+/* Dışa aktarma sesi: kırpma görünümü gibi yalın simge düğmesi */
+#btnMute svg { width: 18px; height: 18px; }
+#btnMute.muted { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
+#btnMute:disabled, #btnMute.muted:disabled { color: var(--text-disabled); background: transparent; }
 /* Menü ile görünüm/kaydetme ayarları arasında ince ayırıcı */
 .fb-left > .fb-center { gap: 6px; margin-left: 6px; padding-left: 10px; position: relative; }
 .fb-left > .fb-center::before { content: ''; position: absolute; left: 0; top: 50%; height: 18px; translate: 0 -50%; width: 1px; background: var(--border); }
@@ -1125,27 +1143,29 @@ body.dragging .drop-hint { display: flex; }
 .colors-reset { align-self: flex-start; margin-top: 4px; padding: 0 8px; }
 .colors-reset { margin-top: 0; }
 
-/* ---------- 30. tur: saydam pencere (Windows 11 Mica, Fotoğraflar uygulamasındaki gibi) ----------
-   Pencerenin arkasındaki Mica zemini görünsün diye pencere zemini boyanmaz; video alanı ve Kırp/Kes kutusu
-   zeminin üstünde hafif koyu bir katman, düğmeler Fluent'teki gibi yarı saydam. Menüler ve iletişim kutuları opak kalır.
-   Sınıf yalnız Mica gerçekten açıldıysa eklenir (Windows 10'da ve ayar kapalıyken görünüm değişmez). */
+/* ---------- 30. tur: saydam pencere (Windows 11 Acrylic) ----------
+   Pencerenin arkasındaki Acrylic bulanıklığı görünsün ama aşırı gri/soluk durmasın diye body üstünde
+   temanın kendi zemin renginden (--bg) yarı saydam bir tül bulunur; açık temada ferah, koyu temada
+   gerçekten koyu kalır. Menüler ve iletişim kutuları opak kalır. */
 :root.mica {
-  --stage-glass: rgba(0, 0, 0, .045);
+  --glass-bg: color-mix(in srgb, var(--bg) 68%, transparent);
+  --stage-glass: rgba(0, 0, 0, .04);
   --well: var(--stage-glass);
-  --btn-bg: rgba(255, 255, 255, .5); --btn-bg-hover: rgba(255, 255, 255, .65); --btn-bg-press: rgba(255, 255, 255, .35);
+  --btn-bg: rgba(255, 255, 255, .68); --btn-bg-hover: rgba(255, 255, 255, .82); --btn-bg-press: rgba(255, 255, 255, .5);
 }
 :root.mica[data-theme="dark"] {
-  --stage-glass: rgba(0, 0, 0, .22);
-  --btn-bg: rgba(255, 255, 255, .06); --btn-bg-hover: rgba(255, 255, 255, .09); --btn-bg-press: rgba(255, 255, 255, .03);
+  --glass-bg: color-mix(in srgb, var(--bg) 74%, transparent);
+  --stage-glass: rgba(0, 0, 0, .28);
+  --btn-bg: rgba(255, 255, 255, .07); --btn-bg-hover: rgba(255, 255, 255, .11); --btn-bg-press: rgba(255, 255, 255, .04);
 }
-:root.mica body { background: transparent; }
+:root.mica body { background: var(--glass-bg); }
 :root.mica .stage, :root.mica .strip, :root.mica .app[data-state="empty"] .strip { background: var(--stage-glass); }
 /* Kaydet saydam olmaz: asıl işi yapan düğme zeminden ayrışsın */
 :root.mica .save-wrap .btn { --btn-bg: #ffffff; --btn-bg-hover: #f9f9f9; --btn-bg-press: #f3f3f3; --btn-hover: #f6f6f6; }
 :root.mica[data-theme="dark"] .save-wrap .btn { --btn-bg: #2d2d2d; --btn-bg-hover: #323232; --btn-bg-press: #282828; --btn-hover: #323232; }
 
 /* Kaydet menüsü: çözünürlük ve kalite (sıkıştırma) */
-.save-menu { width: 300px; }
+.save-menu { width: 340px; }
 .outopt { display: flex; flex-direction: column; gap: 4px; padding: 4px var(--s2) 6px; }
 .outopt-lbl { font-size: 12px; color: var(--text-2); }
 .outopt .seg { background: var(--well, rgba(0, 0, 0, .05)); box-shadow: var(--well-edge, none); }
@@ -1154,24 +1174,16 @@ body.dragging .drop-hint { display: flex; }
 .outopt .seg button[aria-checked="true"] { color: var(--accent); font-weight: 600; }
 .outopt .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .outopt-note { margin: 0; padding: 0 var(--s2) 4px; font-size: 11.5px; color: var(--text-3); text-align: center; font-variant-numeric: tabular-nums; }
-
-/* ---------- 33. tur: çıktı ayarları sol üstte, Sesli düğmesinin yanında ---------- */
-.out-wrap { position: relative; display: inline-flex; }
-#btnOut {
-  width: auto; height: 28px; padding: 0 7px; gap: 5px;
-  display: inline-flex; align-items: center;
-  border-radius: 14px; border: 1px solid var(--btn-stroke); border-bottom-color: var(--btn-stroke-bottom);
-  background: var(--btn-bg); color: var(--text); font-size: 12px; font-weight: 500; white-space: nowrap;
-}
-#btnOut:hover:not(:disabled) { background: var(--btn-bg-hover); }
-#btnOut svg { width: 15px; height: 15px; flex: none; }
-#btnOut .chev { width: 10px; height: 10px; color: var(--text-2); }
-#btnOut.on { color: var(--accent); background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
-#btnOut:disabled { color: var(--text-disabled); background: transparent; }
-#btnOut .out-label { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
-.out-menu { left: 0; right: auto; top: calc(100% + 6px); width: 300px; padding: 4px; }
-.out-menu:not([hidden]) { animation: out-menu-in .14s ease-out both; }
-@keyframes out-menu-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
-/* Dar pencerede yazı gizlenir, yalnız simge kalır (ortadaki süreye binmesin) */
-@media (max-width: 860px) { #btnOut .out-label { max-width: 80px; } }
-@media (max-width: 800px) { #btnOut .out-label { display: none; } }
+#segLevel button { flex: 1 1 auto; padding: 0 6px; }
+/* Hız: sol üstte Sesli düğmesinin yanında; menü aşağı açılır */
+.speed-wrap { position: relative; display: flex; align-items: center; }
+.speedbtn.iconbtn { width: auto; min-width: 36px; padding: 0 8px; justify-content: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.speedbtn.on { background: var(--accent-soft); color: var(--accent); }
+.speedbtn:disabled { color: var(--text-disabled); background: transparent; }
+.speedmenu { width: 120px; top: calc(100% + 6px); bottom: auto; left: 0; display: flex; }
+.speedmenu[hidden] { display: none; }
+.speedmenu:not([hidden]) { animation: menu-in .14s ease-out both; }
+.speedmenu .spd { height: 32px; padding: 0 var(--s2); border: 0; border-radius: var(--r); background: transparent; color: var(--text); font-size: 13px; text-align: left; font-variant-numeric: tabular-nums; }
+.speedmenu .spd:hover { background: var(--hover); }
+.speedmenu .spd[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.speedmenu .spd:focus-visible { outline: none; background: var(--hover); box-shadow: inset 0 0 0 1px var(--border-strong); }

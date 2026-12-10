@@ -297,6 +297,12 @@ fn fs_rename(from: String, to: String) -> Result<(), String> {
     std::fs::rename(&from, &to).map_err(|e| e.to_string())
 }
 
+/// Dosyayı olduğu gibi kopyalar (zaten sıkıştırılmış video yeniden kodlanmadan kaydedilirken).
+#[tauri::command]
+fn fs_copy(from: String, to: String) -> Result<(), String> {
+    std::fs::copy(&from, &to).map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn fs_remove(path: String) -> Result<(), String> {
     match std::fs::remove_file(&path) {
@@ -544,7 +550,7 @@ extern "system" {
     fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const std::ffi::c_void, size: u32) -> i32;
 }
 
-// Windows sürüm numarası (Mica yalnız Windows 11'de, derleme 22000 ve sonrası)
+// Windows sürüm numarası (Acrylic sistem arka planı Windows 11 22H2 ve sonrası, derleme 22523+)
 #[cfg(windows)]
 fn windows_build() -> u32 {
     #[repr(C)]
@@ -557,32 +563,33 @@ fn windows_build() -> u32 {
     if unsafe { RtlGetVersion(&mut info) } == 0 && info.major >= 10 { info.build } else { 0 }
 }
 
-// Başlık çubuğunu temaya boyar. mica açıksa pencerenin arkasına Windows 11'in Mica zeminini koyar
-// (başlık çubuğu da saydam kalsın diye renk verilmez). Dönen değer: bu Windows Mica'yı destekliyor mu.
+// Başlık çubuğunu temaya boyar. mica (saydamlık) açıksa pencerenin arkasına Windows 11'in Acrylic zeminini koyar
+// (başlık çubuğu da saydam kalsın diye renk verilmez). Dönen değer: bu Windows Acrylic'i destekliyor mu.
 #[tauri::command]
 fn set_titlebar(window: tauri::WebviewWindow, dark: bool, caption: u32, text: u32, mica: Option<bool>) -> Result<bool, String> {
     #[cfg(windows)]
     {
         const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+        const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
         const DWMWA_CAPTION_COLOR: u32 = 35;
         const DWMWA_TEXT_COLOR: u32 = 36;
         const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-        const DWMWA_MICA_EFFECT: u32 = 1029; // Windows 11 21H2 (belgelenmemiş)
         const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
         let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
         let build = windows_build();
-        let supported = build >= 22000;
+        let supported = build >= 22523;
         let on = supported && mica.unwrap_or(false);
         let dark_flag: i32 = if dark { 1 } else { 0 };
         let (caption, text) = if on { (DWMWA_COLOR_DEFAULT, DWMWA_COLOR_DEFAULT) } else { (caption, text) };
         unsafe {
             DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark_flag as *const i32 as *const _, 4);
-            if build >= 22523 {
-                let kind: i32 = if on { 2 } else { 1 }; // 2 = Mica, 1 = yok
+            if build >= 22000 {
+                let round: i32 = 2; // DWMWCP_ROUND
+                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const i32 as *const _, 4);
+            }
+            if supported {
+                let kind: i32 = if on { 3 } else { 1 }; // 3 = Acrylic (DWMSBT_TRANSIENTWINDOW), 1 = yok
                 DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const i32 as *const _, 4);
-            } else if supported {
-                let flag: i32 = if on { 1 } else { 0 };
-                DwmSetWindowAttribute(hwnd, DWMWA_MICA_EFFECT, &flag as *const i32 as *const _, 4);
             }
             DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption as *const u32 as *const _, 4);
             DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &text as *const u32 as *const _, 4);
@@ -663,29 +670,157 @@ fn menu_key(ext: &str) -> String {
 }
 
 #[cfg(windows)]
-const SHRINK_STEPS: [u32; 3] = [25, 50, 75];
+/// Kaydetme panelindeki kalite aşamalarıyla aynı: (yaklaşık küçülme yüzdesi, menü yazısı)
+const SHRINK_STEPS: [(u32, &str); 4] = [(20, "Yüksek kalite (≈%20 küçük)"), (40, "Orta kalite (≈%40 küçük)"), (60, "Düşük kalite (≈%60 küçük)"), (80, "Çok düşük kalite (≈%80 küçük)")];
 
 #[cfg(windows)]
 fn shrink_key(ext: &str) -> String {
     format!(r"HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.{ext}\shell\KesitKucult")
 }
 
+#[cfg(windows)]
+const APP_ICON_ICO: &[u8] = include_bytes!("../icons/icon.ico");
+
+#[cfg(windows)]
+fn icon_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Uygulama ikonunu içeriğine göre adlandırılmış bir `.ico` dosyasına yazar.
+/// Windows Gezgini simge önbelleğini dosya yoluna göre tuttuğu için `Kesit.exe,0`
+/// yerine bu dosya kullanıldığında sağ tık menüsü yeni ikonu anında gösterir.
+#[cfg(windows)]
+fn ensure_versioned_icon(data_dir: &Path) -> Option<(PathBuf, bool)> {
+    let name = format!("icon-{:016x}.ico", icon_hash(APP_ICON_ICO));
+    let target = data_dir.join(&name);
+    if std::fs::metadata(&target).map(|m| m.len() == APP_ICON_ICO.len() as u64).unwrap_or(false) {
+        return Some((target, false));
+    }
+    std::fs::create_dir_all(data_dir).ok()?;
+    if let Ok(entries) = std::fs::read_dir(data_dir) {
+        for entry in entries.flatten() {
+            let fname = entry.file_name();
+            let s = fname.to_string_lossy();
+            if s.starts_with("icon-") && s.ends_with(".ico") && s != name {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    std::fs::write(&target, APP_ICON_ICO).ok()?;
+    Some((target, true))
+}
+
+#[cfg(windows)]
+fn notify_shell_item_updated(path: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHChangeNotify(w_event_id: i32, u_flags: u32, dw_item1: *const u16, dw_item2: *const u16);
+    }
+    const SHCNE_UPDATEITEM: i32 = 0x0000_2000;
+    const SHCNF_PATHW: u32 = 0x0005;
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    unsafe {
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, wide.as_ptr(), std::ptr::null());
+    }
+}
+
+#[cfg(windows)]
+fn notify_shell_assoc_changed() {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHChangeNotify(w_event_id: i32, u_flags: u32, dw_item1: *const u16, dw_item2: *const u16);
+    }
+    const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+    const SHCNF_IDLIST: u32 = 0x0000;
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, std::ptr::null(), std::ptr::null());
+    }
+}
+
+/// İkon güncellendiğinde görev çubuğu, Başlat menüsü ve masaüstü kısayollarını yeni ikona yönlendirip
+/// Windows simge önbelleğini yeniler.
+#[cfg(windows)]
+fn refresh_shell_icons(exe_path: &Path, ico_path: Option<&Path>) {
+    let mut shortcuts = Vec::new();
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        let appdata = PathBuf::from(appdata);
+        for rel in [
+            r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Kesit.lnk",
+            r"Microsoft\Windows\Start Menu\Programs\Kesit.lnk",
+            r"Microsoft\Windows\Start Menu\Programs\Kesit\Kesit.lnk",
+        ] {
+            let p = appdata.join(rel);
+            if p.exists() {
+                shortcuts.push(p);
+            }
+        }
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let p = PathBuf::from(profile).join(r"Desktop\Kesit.lnk");
+        if p.exists() {
+            shortcuts.push(p);
+        }
+    }
+    if let Some(ico) = ico_path {
+        if !shortcuts.is_empty() {
+            let lnks = shortcuts.iter().map(|p| simplify(p)).collect::<Vec<_>>().join("\n");
+            let ps = r#"$ws = New-Object -ComObject WScript.Shell
+foreach ($p in ($env:KESIT_LNKS -split "`n")) {
+  if ($p -and (Test-Path -LiteralPath $p)) {
+    $s = $ws.CreateShortcut($p)
+    if ($s.TargetPath -ieq $env:KESIT_EXE) {
+      $s.IconLocation = "$env:KESIT_ICO,0"
+      $s.Save()
+    }
+  }
+}"#;
+            let _ = hidden_command("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", ps])
+                .env("KESIT_EXE", simplify(exe_path))
+                .env("KESIT_ICO", simplify(ico))
+                .env("KESIT_LNKS", lnks)
+                .stdin(Stdio::null())
+                .status();
+        }
+    }
+    notify_shell_item_updated(exe_path);
+    for p in &shortcuts {
+        notify_shell_item_updated(p);
+    }
+    notify_shell_assoc_changed();
+    let _ = hidden_command("ie4uinit.exe").arg("-show").status();
+}
+
 /// Videolara sağ tıklayınca "Kesit ile düzenle". Yönetici izni gerektirmez (HKCU).
 #[cfg(windows)]
-fn register_context_menu(temp_root: &Path) {
-    let Ok(exe) = std::env::current_exe() else { return };
-    let exe = simplify(&exe);
+fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
+    let Ok(exe_path) = std::env::current_exe() else { return };
+    let exe = simplify(&exe_path);
+    let (ico_path, icon_changed) = match data_dir.and_then(ensure_versioned_icon) {
+        Some((p, changed)) => (Some(p), changed),
+        None => (None, false),
+    };
+    let icon_val = ico_path
+        .as_deref()
+        .map(simplify)
+        .unwrap_or_else(|| format!("{exe},0"));
     let esc = |s: &str| s.replace('\\', r"\\").replace('"', "\\\"");
     let mut txt = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
     for ext in VIDEO_EXT {
         let key = menu_key(ext);
-        txt += &format!("[{key}]\r\n@=\"Kesit ile düzenle\"\r\n\"Icon\"=\"{},0\"\r\n\r\n", esc(&exe));
+        txt += &format!("[{key}]\r\n@=\"Kesit ile düzenle\"\r\n\"Icon\"=\"{}\"\r\n\r\n", esc(&icon_val));
         txt += &format!("[{key}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" \"%1\"")));
         // "Kesit ile küçült" alt menüsü: dosyayı hedef boyuta küçültüp yanına kaydeder
         let sub = shrink_key(ext);
-        txt += &format!("[{sub}]\r\n\"MUIVerb\"=\"Kesit ile küçült\"\r\n\"Icon\"=\"{},0\"\r\n\"SubCommands\"=\"\"\r\n\r\n", esc(&exe));
-        for (i, p) in SHRINK_STEPS.iter().enumerate() {
-            txt += &format!("[{sub}\\shell\\{i}]\r\n\"MUIVerb\"=\"%{p} küçült\"\r\n\r\n");
+        txt += &format!("[{sub}]\r\n\"MUIVerb\"=\"Kesit ile küçült\"\r\n\"Icon\"=\"{}\"\r\n\"SubCommands\"=\"\"\r\n\r\n", esc(&icon_val));
+        for (i, (p, label)) in SHRINK_STEPS.iter().enumerate() {
+            txt += &format!("[{sub}\\shell\\{i}]\r\n\"MUIVerb\"=\"{label}\"\r\n\r\n");
             txt += &format!("[{sub}\\shell\\{i}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" --kucult={p} \"%1\"")));
         }
     }
@@ -697,6 +832,9 @@ fn register_context_menu(temp_root: &Path) {
     if std::fs::write(&file, bytes).is_ok() {
         std::thread::spawn(move || {
             let _ = hidden_command("reg").arg("import").arg(&file).status();
+            if icon_changed {
+                refresh_shell_icons(&exe_path, ico_path.as_deref());
+            }
         });
     }
 }
@@ -709,6 +847,18 @@ fn unregister_context_menu() {
             let _ = hidden_command("reg").args(["delete", key.as_str(), "/f"]).status();
         }
     }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let dir = PathBuf::from(local).join("com.dumanworld.kesit");
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let s = entry.file_name().to_string_lossy().to_string();
+                if s.starts_with("icon-") && s.ends_with(".ico") {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+    notify_shell_assoc_changed();
 }
 
 // ---------------- Kendi kendini sınama (yalnızca geliştirme) ----------------
@@ -833,7 +983,8 @@ pub fn run() {
             let ffmpeg = resolve_ffmpeg(app.handle());
             #[cfg(windows)]
             if !cfg!(debug_assertions) {
-                register_context_menu(&tmp_root);
+                let data_dir = app.path().app_local_data_dir().ok();
+                register_context_menu(&tmp_root, data_dir.as_deref());
             }
             app.manage(AppState {
                 jobs: Mutex::new(HashMap::new()),
@@ -846,7 +997,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             ff_run, ff_kill, ff_capture,
-            fs_exists, fs_stat, fs_write_base64, fs_write_text, fs_rename, fs_remove, fs_remove_dir, fs_mkdtemp, temp_root,
+            fs_exists, fs_stat, fs_write_base64, fs_write_text, fs_rename, fs_copy, fs_remove, fs_remove_dir, fs_mkdtemp, temp_root,
             trash_item, set_hidden, reveal, open_path, open_url,
             clipboard_target, clipboard_copy_file, classic_menu_get, classic_menu_set, restart_explorer,
             take_pending, pick_video, pick_image, pick_save, update_check, update_install,

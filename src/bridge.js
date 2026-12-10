@@ -87,6 +87,7 @@
 
   // ---- Geri alınabilir kaydetme (main.js ile aynı akış) ----
   let pendingBackup = null; // { original, backup }
+  let thumbStop = 0, thumbsRunning = Promise.resolve();
 
   async function commitBackup() {
     const pb = pendingBackup;
@@ -130,7 +131,7 @@
         throw e;
       }
     } catch (e) {
-      return { ok: false, error: C.friendlyError(errObj(e)) };
+      return { ok: false, retry: true, error: C.friendlyError(errObj(e)) }; // yedek duruyor: tekrar denenebilir
     }
     pendingBackup = null;
     await setHidden(pb.original, false);
@@ -153,7 +154,7 @@
     const overwrite = !!opts.overwrite;
     if (overwrite) {
       const ext = P.extname(opts.input).toLowerCase();
-      const q = opts.crop || opts.resize || opts.target || opts.shrink || (opts.compress && opts.compress !== 'high') ? 'precise' : opts.quality;
+      const q = opts.crop || opts.resize || opts.target || opts.level || (opts.speed && opts.speed !== 1) || (opts.compress && opts.compress !== 'high') ? 'precise' : opts.quality;
       if (q === 'precise' && ext === '.webm') {
         return { ok: false, error: 'WebM dosyasının üzerine hassas modda yazılamıyor. Farklı kaydet ile MP4 olarak kaydet.' };
       }
@@ -273,7 +274,7 @@
     try {
       const attempt = async (noGpuScale) => {
         const plan = C.buildExportPlan({ input: o.input, output: out, info: o.info, segments: segs, quality: 'precise',
-          crop: o.crop, resize: o.resize, compress: o.compress, mute: o.mute, canRotate: true, noGpuScale,
+          crop: o.crop, resize: o.resize, compress: o.compress, level: o.level, cq: o.cq, mute: o.mute, speed: o.speed, canRotate: true, noGpuScale,
           encoder: nvencOk === false ? 'x264' : 'nvenc', tmpDir: dir });
         for (const st of plan.steps) {
           if (seq !== sampleSeq) throw Object.assign(new Error('eski'), { stale: true });
@@ -295,38 +296,82 @@
     }
   }
 
-  // ---- Hedef boyuta küçültme (sağ tık menüsü) ----
-  // percent: dosyayı yüzde kaç küçültmeli (25/50/75). Çıktı orijinalin yanına ad_kesit.mp4 olarak yazılır.
-  // Kodlayıcı bit hızını tam tutturamazsa (çok durağan ya da çok hareketli video) bit hızı düzeltilip yeniden denenir.
-  // opts: exportVideo seçenekleri + shrink (yüzde), size (kaynak bayt), base {w, h} (küçültmeden önceki çıktı boyutu).
-  // Hedef = kaynağın çıktıda kalan kısmı × (1 − shrink). Çözünürlük elle seçildiyse korunur, yoksa Kesit seçer.
-  async function exportToTarget(opts) {
-    const { info } = opts;
-    const outDur = opts.segments.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, info.duration) - a), 0) || info.duration;
-    const target = opts.size * (outDur / (info.duration || 1)) * (1 - opts.shrink / 100);
-    const userRes = opts.resize || 0;
-    let want = target, r = null, got = 0, lowQuality = false;
-    for (let i = 0; i < 3; i++) {
-      const tp = C.targetPlan(info, want, {
-        encoder: nvencOk === false ? 'x264' : 'nvenc', withAudio: info.hasAudio && !opts.mute,
-        width: opts.base && opts.base.w, height: opts.base && opts.base.h, duration: outDur, resize: userRes
-      });
-      lowQuality = tp.lowQuality;
-      r = await exportVideo({ ...opts, shrink: 0, compress: 'high', resize: tp.resize || userRes, target: tp.target });
-      if (!r.ok) return r;
-      const st = await invoke('fs_stat', { path: r.output }).catch(() => null);
-      got = st && st.size ? st.size : 0;
-      // Üstüne kaydedildiyse kaynak artık değişti: yeniden deneme yok
-      if (!got || got <= target * 1.03 || i === 2 || r.overwritten) break;
-      emit('export-progress', { p: 0, label: 'Boyut tutmadı, yeniden kodlanıyor' });
-      want *= (target / got) * 0.97;
+  // ---- Kalite aşamaları: ölç, cq'yu yaklaşık hedefe kaydır ----
+  // o: { input, info, size (kaynak bayt), segments, crop, resize (elle, 0 = yok), level, mute, ext }
+  // Döner: { cq, resize, bps (tahmini bayt/sn), target, short (hedefe varılamadı: video zaten sıkıştırılmış) }
+  const G = window.KesitGeometry;
+  let levelCache = { key: null, val: null };
+  async function resolveLevel(o) {
+    const L = C.LEVELS[o.level];
+    if (!L) return null;
+    const key = JSON.stringify([o.input, o.size, o.segments, o.crop, o.resize, o.level, o.mute, o.ext, o.speed || 1, nvencOk === false]);
+    if (levelCache.key === key) return levelCache.val;
+    const info = o.info, D = info.duration || 1;
+    const kept = (o.segments && o.segments.length ? o.segments : [[0, D]]);
+    const outDur = kept.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, D) - a), 0) || D;
+    const base = G.videoFilter({ info: { ...info, hdr: false }, crop: o.crop, resize: 0 });
+    const manual = G.videoFilter({ info: { ...info, hdr: false }, crop: o.crop, resize: o.resize || 0 });
+    // Kırpılan ya da elle küçültülen videoda hedef de piksel payıyla iner (aşama yine benzer kalite demek)
+    const pf = Math.min(1, (manual.outW * manual.outH) / ((info.width * info.height) || 1)) ** 0.75;
+    // Hızlandırılan videoda kareler atlanır, dosya da o kadar küçülür; yavaşlatılanda tekrarlanan kareler neredeyse yer kaplamaz
+    const sf = o.speed > 1 ? 1 / o.speed : 1;
+    const target = (o.size || 0) * (outDur / D) * L.ratio * pf * sf;
+    const resize = o.resize || 0; // çözünürlük kendiliğinden düşürülmez (ölçümde çoğu videoda daha kötüydü)
+    const sample = (cq) => sampleBitrate({ input: o.input, info, segments: kept, crop: o.crop, resize, mute: o.mute, speed: o.speed, ext: o.ext, level: o.level, cq });
+    let cq = L.start, bps = 0;
+    const r0 = await sample(cq);
+    if (r0.stale) return { stale: true };
+    if (r0.ok) {
+      bps = r0.bps;
+      const next = C.levelCq(o.level, bps * outDur, target);
+      if (next !== cq) {
+        const r1 = await sample(next);
+        if (r1.stale) return { stale: true };
+        cq = next;
+        if (r1.ok) bps = r1.bps;
+        else bps *= (1 - 0.11) ** (next - L.start);
+      }
     }
-    return { ...r, size: got, target, lowQuality };
+    // keep: video zaten sıkıştırılmış, en düşük kalitede bile kaynağın ~%95'inden küçük çıkmıyor.
+    // Görüntüye dokunulmadıysa yeniden kodlanmaz (orijinal kalitede kaydedilir); dokunulduysa yine kodlanır.
+    const srcShare = target / L.ratio;
+    const val = { cq, resize, bps, target, short: !!bps && bps * outDur > target * 1.3, keep: !!bps && bps * outDur > srcShare * 0.95 };
+    levelCache = { key, val };
+    return val;
+  }
+  // Kaydet: aşama seçiliyse önce ayarı bul (panel açıkken ölçülmüşse hazırdır), sonra kodla
+  async function exportLevel(opts) {
+    emit('export-progress', { p: 0, label: 'Kalite ayarlanıyor' });
+    const lv = await resolveLevel({ ...opts, ext: P.extname(opts.overwrite ? opts.input : opts.output).toLowerCase() || '.mp4' });
+    const L = C.LEVELS[opts.level];
+    const ok = lv && !lv.stale;
+    const kept = ok && lv.keep && !opts.crop && !opts.resize && !opts.overlay && !(opts.speed && opts.speed !== 1);
+    const D = opts.info.duration || 0;
+    const whole = (opts.segments || []).length === 1 && opts.segments[0][0] <= 0.05 && opts.segments[0][1] >= D - 0.05 && !(opts.mute && opts.info.hasAudio);
+    const sameKind = (a, b) => { const k = (x) => (/^\.(mp4|mov|m4v)$/i.test(x) ? 'mov' : x.toLowerCase()); return k(P.extname(a)) === k(P.extname(b)); };
+    if (kept && whole) {
+      // Videonun tamamı kalıyor: dosyayı olduğu gibi kopyala (kopyalama yolu kaynağın düzenleme listesini
+      // uygulamıyordu: başta kesilmiş saniyeler geri geliyordu). Üstüne kaydetmede yapılacak bir şey yok.
+      if (opts.overwrite) return { ok: true, unchanged: true, output: opts.input, size: opts.size, kept: true };
+      if (sameKind(opts.input, opts.output)) {
+        try {
+          await invoke('fs_copy', { from: opts.input, to: opts.output });
+          emit('export-progress', { p: 1, label: 'Bitti' });
+          return { ok: true, output: opts.output, size: opts.size, kept: true };
+        } catch (_) { /* kopyalanamadıysa aşağıdaki yoldan */ }
+      }
+    }
+    const r = kept
+      ? await exportVideo({ ...opts, compress: 'high', level: null }) // akıllı kesim / kopya: kalite kaybı yok
+      : await exportVideo({ ...opts, compress: 'high', level: opts.level, cq: ok ? lv.cq : L.start, resize: opts.resize || 0 });
+    if (!r.ok) return r;
+    const st = await invoke('fs_stat', { path: r.output }).catch(() => null);
+    return { ...r, size: st && st.size ? st.size : 0, short: !!(ok && lv.short), kept };
   }
   // Sağ tık menüsü: tüm video, orijinalin yanına ad_kesit.mp4
-  async function shrinkVideo({ input, info, size, percent }) {
+  async function shrinkVideo({ input, info, size, level }) {
     const output = await uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + '_kesit', '.mp4');
-    return exportToTarget({ input, output, info, size, shrink: percent, segments: [[0, info.duration]], quality: 'precise' });
+    return exportLevel({ input, output, info, size, level, segments: [[0, info.duration]], quality: 'precise' });
   }
 
   // ---- Yakınlaştırma ----
@@ -345,12 +390,33 @@
   }
   settingsReady.then(() => { if (settings.zoom && settings.zoom !== 1) applyZoom(settings.zoom, false); });
 
-  // ---- Pencere başlığı: document.title değişince pencereye yansıt ----
-  const syncTitle = () => appWindow.setTitle(document.title || 'Kesit').catch(() => {});
+  // ---- Pencere başlığı ve özel başlık çubuğu ----
+  const syncTitle = () => {
+    const title = document.title || 'Kesit';
+    const tb = document.getElementById('tbTitle');
+    if (tb) tb.textContent = title;
+    appWindow.setTitle(title).catch(() => {});
+  };
   document.addEventListener('DOMContentLoaded', () => {
     const t = document.querySelector('title');
     if (t) new MutationObserver(syncTitle).observe(t, { childList: true, characterData: true, subtree: true });
     syncTitle();
+    const bMin = document.getElementById('btnWinMin');
+    const bMax = document.getElementById('btnWinMax');
+    const bClose = document.getElementById('btnWinClose');
+    if (bMin) bMin.addEventListener('click', () => appWindow.minimize().catch(() => {}));
+    if (bMax) bMax.addEventListener('click', () => appWindow.toggleMaximize().catch(() => {}));
+    if (bClose) bClose.addEventListener('click', () => appWindow.close().catch(() => {}));
+    const syncMax = () => appWindow.isMaximized().then((m) => {
+      if (!bMax) return;
+      bMax.classList.toggle('maximized', m);
+      bMax.title = m ? 'Önceki boyut' : 'Ekranı kapla';
+      bMax.setAttribute('aria-label', bMax.title);
+    }).catch(() => {});
+    syncMax();
+    appWindow.onResized(syncMax).catch(() => {});
+    window.addEventListener('blur', () => document.documentElement.classList.add('unfocused'));
+    window.addEventListener('focus', () => document.documentElement.classList.remove('unfocused'));
   });
 
   // ---- Sürükle bırak (dosya yolu yalnızca yerel olaydan gelir) ----
@@ -392,12 +458,15 @@
     },
 
     // Küçük resimler hazır oldukça onThumb(i, src) ile tek tek verilir; şerit hepsini beklemeden dolar.
+    // Geri almadan önce: küçük resim çıkaran ffmpeg'ler dosyayı açık tutar, Windows yerini değiştirtmez
+    stopThumbs: async () => { thumbStop++; await thumbsRunning.catch(() => {}); },
     thumbs: async ({ file, duration, count, height, onThumb }) => {
+      const stopAt = thumbStop;
       const times = Array.from({ length: count }, (_, i) => Math.min(duration - 0.05, ((i + 0.5) / count) * duration));
       const out = new Array(count).fill(null);
       let next = 0;
       const worker = async () => {
-        while (next < count) {
+        while (next < count && stopAt === thumbStop) {
           const i = next++;
           try {
             const { stdout } = await capture(C.thumbArgs(file, Math.max(0, times[i]), height), { binary: true, timeoutMs: 20000 });
@@ -408,7 +477,9 @@
       };
       // Her ffmpeg tek iş parçacığıyla çalışır; birkaçı aynı anda koşunca toplamda daha çabuk biter.
       const n = Math.max(2, Math.min(6, Math.floor((navigator.hardwareConcurrency || 4) / 2) + 1));
-      await Promise.all(Array.from({ length: n }, worker));
+      const all = Promise.all(Array.from({ length: n }, worker));
+      thumbsRunning = all;
+      await all;
       return out;
     },
 
@@ -460,7 +531,8 @@
 
     exportVideo,
     shrinkVideo,
-    exportToTarget,
+    exportLevel,
+    resolveLevel,
     sampleBitrate,
     cancelExport: async () => { exportCanceled = true; await kill(exportJob); },
 
