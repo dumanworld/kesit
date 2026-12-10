@@ -158,7 +158,7 @@
     return { vw, vh, va: vw / vh };
   }
   const compressed = () => state.level !== 'orig';
-  const sped = () => state.speed !== 1; // hız yalnız kayıtta uygulanır (önizleme normal hızda)
+  const sped = () => state.speed !== 1; // önizlemede playbackRate, kayıtta setpts + atempo
   const fmtSpeed = (x) => `${String(x).replace('.', ',')}×`;
   const LEVEL_NAMES = { orig: 'Orijinal', high: 'Yüksek', medium: 'Orta', low: 'Düşük', vlow: 'Çok düşük' };
   const LEVEL_RATIO = { orig: 1, high: 0.8, medium: 0.6, low: 0.4, vlow: 0.2 };
@@ -301,7 +301,7 @@
 
     el.app.dataset.state = 'loaded';
     document.querySelectorAll('.fb-center').forEach((n) => { n.inert = false; });
-    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, $('btnMute'), ...TRANSPORT()]
+    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, $('btnMute'), $('btnSpeed'), ...TRANSPORT()]
       .forEach((n) => { n.disabled = false; });
     el.tTotal.textContent = fmtTime(r.info.duration);
     $('fHdr').hidden = !r.info.hdr;
@@ -329,6 +329,7 @@
     el.fProxy.hidden = !isProxy;
     v.src = url;
     v.load();
+    applySpeed();
     if (!isProxy) {
       const token = state.loadToken;
       state.loadTimer = setTimeout(() => {
@@ -707,7 +708,6 @@
       btn.setAttribute('aria-checked', String(n === (state.resize && short > state.resize + 1 ? state.resize : 0)));
     });
     document.querySelectorAll('#segLevel button').forEach((btn) => btn.setAttribute('aria-checked', String(btn.dataset.v === state.level)));
-    document.querySelectorAll('#segSpeed button').forEach((btn) => btn.setAttribute('aria-checked', String(+btn.dataset.v === state.speed)));
     const resOn = state.resize && short > state.resize + 1;
     const vf = G.videoFilter({ info: state.info, crop: state.crop, resize: state.resize });
     const busy = measuring();
@@ -788,7 +788,17 @@
       ? 'Kırpma, hız, çözünürlük, kalite ya da çizim varken kullanılamaz'
       : 'Yeniden kodlamaz; kesim birkaç kare kayabilir';
   }
+  // Hız: önizleme aynı hızda oynar (ses perdesi korunur), kayıtta da aynısı uygulanır
+  function applySpeed() {
+    v.defaultPlaybackRate = v.playbackRate = state.speed;
+    v.preservesPitch = true;
+    $('speedLabel').textContent = fmtSpeed(state.speed);
+    $('btnSpeed').classList.toggle('on', sped());
+    $('btnSpeed').setAttribute('aria-label', `Hız: ${state.speed === 1 ? 'normal' : fmtSpeed(state.speed)}`);
+    document.querySelectorAll('#speedMenu .spd').forEach((b) => b.setAttribute('aria-checked', String(+b.dataset.v === state.speed)));
+  }
   function renderAll() {
+    applySpeed();
     renderRuler();
     renderMarks();
     renderPlayhead();
@@ -1290,6 +1300,41 @@
       const items = [...ratioMenu.querySelectorAll('button:not([hidden])')];
       const i = items.indexOf(document.activeElement);
       items[(i + (e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1) + items.length) % items.length].focus();
+      e.preventDefault();
+    }
+    if (e.key !== 'Tab') e.stopPropagation();
+  });
+
+  const speedMenu = $('speedMenu'), btnSpeed = $('btnSpeed');
+  function closeSpeedMenu(returnFocus) {
+    if (speedMenu.hidden) return;
+    speedMenu.hidden = true;
+    btnSpeed.setAttribute('aria-expanded', 'false');
+    if (returnFocus) btnSpeed.focus();
+  }
+  btnSpeed.addEventListener('click', (e) => {
+    if (speedMenu.hidden) {
+      speedMenu.hidden = false;
+      btnSpeed.setAttribute('aria-expanded', 'true');
+      if (e.detail === 0) (speedMenu.querySelector('[aria-checked="true"]') || speedMenu.querySelector('.spd')).focus();
+    } else closeSpeedMenu(e.detail === 0);
+    if (e.detail > 0) btnSpeed.blur();
+  });
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.speed-wrap')) closeSpeedMenu(false); });
+  speedMenu.addEventListener('focusout', (e) => { if (e.relatedTarget && !e.relatedTarget.closest('.speed-wrap')) closeSpeedMenu(false); });
+  speedMenu.addEventListener('click', (e) => {
+    const b = e.target.closest('.spd');
+    if (!b || !state.info) return;
+    state.speed = +b.dataset.v;
+    renderAll();
+    closeSpeedMenu(b.matches(':focus-visible'));
+  });
+  speedMenu.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeSpeedMenu(true); return; }
+    if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+      const items = [...speedMenu.querySelectorAll('.spd')];
+      const i = items.indexOf(document.activeElement);
+      items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
       e.preventDefault();
     }
     if (e.key !== 'Tab') e.stopPropagation();
@@ -2001,7 +2046,7 @@
   }, true);
   onClick($('btnSaveVersion'), () => { setSaveMode('version'); doExport('version'); });
   onClick($('btnOverwrite'), () => { setSaveMode('overwrite'); doExport(true); });
-  for (const [id, key, conv] of [['segSpeed', 'speed', Number], ['segRes', 'resize', Number], ['segLevel', 'level', String]]) {
+  for (const [id, key, conv] of [['segRes', 'resize', Number], ['segLevel', 'level', String]]) {
     $(id).addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b || b.disabled || !state.info) return;
@@ -2227,7 +2272,7 @@
     el.app.dataset.state = 'empty';
     document.querySelectorAll('.fb-center').forEach((n) => { n.inert = true; });
     el.strip.innerHTML = '';
-    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, el.optMute, el.btnExport, el.btnSaveAs, $('btnSaveMenu'), $('btnCopy'), $('btnMute'), ...TRANSPORT(),
+    [el.btnPlay, el.inTime, el.outTime, el.btnFrame, el.btnPreview, el.optResize, el.optMute, el.btnExport, el.btnSaveAs, $('btnSaveMenu'), $('btnCopy'), $('btnMute'), $('btnSpeed'), ...TRANSPORT(),
       ...document.querySelectorAll('.seg button')].forEach((n) => { n.disabled = true; });
     el.inTime.value = el.outTime.value = fmtTime(0);
     el.tNow.textContent = el.tTotal.textContent = fmtTime(0);

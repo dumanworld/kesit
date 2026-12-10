@@ -1174,4 +1174,15 @@ body.dragging .drop-hint { display: flex; }
 .outopt .seg button[aria-checked="true"] { color: var(--accent); font-weight: 600; }
 .outopt .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .outopt-note { margin: 0; padding: 0 var(--s2) 4px; font-size: 11.5px; color: var(--text-3); text-align: center; font-variant-numeric: tabular-nums; }
-#segLevel button, #segSpeed button { flex: 1 1 auto; padding: 0 6px; }
+#segLevel button { flex: 1 1 auto; padding: 0 6px; }
+/* Hız: oynat ve ses düğmesinin yanında; menü yukarı açılır */
+.speed-wrap { position: relative; display: flex; align-items: center; }
+.speedbtn { min-width: 44px; padding: 0 10px; justify-content: center; font-variant-numeric: tabular-nums; }
+.speedbtn.on { background: var(--accent-soft); color: var(--accent); }
+.speedmenu { width: 120px; top: auto; bottom: calc(100% + 8px); left: 0; display: flex; }
+.speedmenu[hidden] { display: none; }
+.speedmenu:not([hidden]) { animation: menu-in .14s ease-out both; }
+.speedmenu .spd { height: 32px; padding: 0 var(--s2); border: 0; border-radius: var(--r); background: transparent; color: var(--text); font-size: 13px; text-align: left; font-variant-numeric: tabular-nums; }
+.speedmenu .spd:hover { background: var(--hover); }
+.speedmenu .spd[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.speedmenu .spd:focus-visible { outline: none; background: var(--hover); box-shadow: inset 0 0 0 1px var(--border-strong); }
