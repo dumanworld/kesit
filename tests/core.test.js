@@ -376,6 +376,11 @@ async function t(name, fn) {
   await run('hız 4× + 9:16 kırp + çizim', { input: L, output: o('sp3.mp4'), info: land, segments: [[0, 8]], quality: 'precise', speed: 4, overlay: OV, crop: { x: (960 - 304) / 1920, y: 0, w: 0.31640625, h: 1, ratio: 9 / 16 } }, { dur: 2, w: 608, h: 1080 });
   await run('hız 0,25× + iki parça + çizim + sessiz', { input: L, output: o('sp4.mp4'), info: land, segments: [[0, 0.5], [2, 2.5]], quality: 'precise', speed: 0.25, overlay: OV, mute: true }, { dur: 4, audio: false });
   await run('hız 1,5× + 720p + Orta', { input: L, output: o('sp5.mp4'), info: land, segments: [[0, 6]], quality: 'precise', speed: 1.5, resize: 720, level: 'medium' }, { dur: 4, h: 720 });
+  await t('panoya kopya: aşamada da H.264 (HEVC değil)', () => {
+    const args = (h264, resize) => F.buildExportPlan({ input: L, output: o('h.mp4'), info: land, segments: [[0, 4]], quality: 'precise', level: 'low', cq: 35, resize, encoder: 'nvenc', h264, tmpDir: OUT }).steps[0].args.join(' ');
+    assert(/hevc_nvenc/.test(args(false, 0)));
+    for (const r of [0, 720]) { assert(/h264_nvenc/.test(args(true, r)), args(true, r)); assert(!/p010le|hevc/.test(args(true, r))); }
+  });
   await t('boş seçim hatası', () => {
     assert.throws(() => F.buildExportPlan({ input: L, output: o('z.mp4'), info: land, start: 0, end: 10, mode: 'remove', quality: 'precise' }), /kalacak/);
   });

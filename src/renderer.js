@@ -1876,7 +1876,8 @@
     const xo = {
       input: file, output, overwrite, info: state.info,
       segments: state.segs.map((x) => x.slice()), quality,
-      crop: state.crop, mute: state.mute, resize: state.resize, speed: state.speed, compress: 'high', overlay
+      crop: state.crop, mute: state.mute, resize: state.resize, speed: state.speed, compress: 'high', overlay,
+      h264: toClipboard // panodan yapıştırılan her yerde açılsın (WhatsApp HEVC 10 biti kabul etmiyor)
     };
     let r;
     if (compressed()) r = await api.exportLevel({ ...xo, level: state.level, size: state.fileSize });

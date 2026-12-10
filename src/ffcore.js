@@ -328,6 +328,8 @@
     const compressed = !!opts.compress && opts.compress !== 'high';
     const speed = speedOf(opts);
     const needsEncode = !!opts.crop || !!opts.resize || !!opts.overlay || compressed || !!opts.target || !!(opts.level && LEVELS[opts.level]) || speed !== 1;
+    // h264: her yerde açılsın (panoya kopya: WhatsApp HEVC 10 biti kabul etmiyor). Kodek seçimi yalnız uzantıya bakar.
+    const encOut = opts.h264 ? '.h264' : output;
     const spV = speed !== 1 ? `setpts=PTS/${speed}` : '';
     const spA = speed !== 1 ? atempoChain(speed) : '';
     const spOut = speed !== 1 ? ['-fps_mode:v', 'cfr'] : [];
@@ -397,13 +399,13 @@
       const sw = swap ? outH : outW, sh = swap ? outW : outH;
       const rot = { 90: ',transpose=1', 270: ',transpose=2', 180: ',hflip,vflip' }[info.rotation] || '';
       const download = !!rot || segments.length > 1; // tek parça ve döndürme yoksa kareler kartta kalır
-      const hevc = useHevc(opts.compress, 'nvenc', output) || (!!lvOf(opts) && HEVC_OUT.has(path.extname(output || '.mp4').toLowerCase()));
+      const hevc = useHevc(opts.compress, 'nvenc', encOut) || (!!lvOf(opts) && HEVC_OUT.has(path.extname(encOut).toLowerCase()));
       const pf = hevc ? 'p010le' : 'yuv420p'; // HEVC 10 bit
       const scale = `scale_cuda=${sw}:${sh}:interp_algo=bicubic:format=${pf}`;
       const chain = download ? `${scale},hwdownload,format=${pf}${rot},setsar=1` : `${scale},setsar=1`;
       // -display_rotation 0: döndürme etiketi çıktıya taşınmasın (görüntüyü biz çeviriyoruz, oynatıcı ikinci kez çevirmesin)
       const hwIn = ['-hwaccel', 'cuda', '-hwaccel_output_format', 'cuda', ...(info.rotation ? ['-display_rotation', '0'] : []), '-noautorotate'];
-      const enc = encodeArgs(withAudio, false, opts.compress, 'nvenc', false, output, true, opts.target, lvOf(opts)) /* p1: kart yolunda p4 darboğaz (41x), p1 73x */
+      const enc = encodeArgs(withAudio, false, opts.compress, 'nvenc', false, encOut, true, opts.target, lvOf(opts)) /* p1: kart yolunda p4 darboğaz (41x), p1 73x */
         // H.264'te p1 + kartta küçültme aynı cq'da dosyayı ~%16 büyütüyor; cq bir artırılınca fark %3'e iniyor. HEVC'de gerekmez.
         .map((x, i, A) => (A[i - 1] === '-cq' && !hevc ? String(+x + 1) : x)).filter((x, i, A) => download || (x !== '-pix_fmt' && A[i - 1] !== '-pix_fmt'));
       const args = ['-y', '-hide_banner'];
@@ -447,7 +449,7 @@
           if (spJoin(vf)) args.push('-vf', spJoin(vf));
         }
         if (withAudio && spA) args.push('-af', spA);
-        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, output, scaled, opts.target, lvOf(opts)), ...spOut, ...PROGRESS, output);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, encOut, scaled, opts.target, lvOf(opts)), ...spOut, ...PROGRESS, output);
         steps.push({ args, duration: (b - a) / speed, label: 'Kodlanıyor' });
       } else {
         // Her parça ayrı bir giriş olarak açılır ve concat ile birleştirilir (2 ya da daha çok parça).
@@ -469,7 +471,7 @@
         fc += spTail(opts.overlay ? overlayGraph('[vc]', `[${n}:v]`, opts) : `[vc]${vf || 'null'}[v]`);
         args.push('-filter_complex', fc, '-map', '[v]');
         if (withAudio) args.push('-map', '[a]');
-        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, output, scaled, opts.target, lvOf(opts)), ...spOut, ...PROGRESS, output);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, encOut, scaled, opts.target, lvOf(opts)), ...spOut, ...PROGRESS, output);
         steps.push({ args, duration: outDuration, label: 'Kodlanıyor' });
       }
     } else {
