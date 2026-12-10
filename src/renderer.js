@@ -737,7 +737,7 @@
     const edits = hasEdits();
     el.btnExport.disabled = dur < 0.05 || (saveMode !== 'saveas' && !edits);
     $('btnExportLabel').textContent = 'Kaydet';
-    $('sumState').textContent = edits ? '' : 'Değişiklik yok';
+    $('sumState').textContent = ''; // Kaan: "Değişiklik yok" yazmasın (pasif Kaydet zaten belli ediyor)
     el.btnSaveAs.disabled = dur < 0.05;
     $('btnSaveMenu').disabled = dur < 0.05;
     $('btnSaveVersion').disabled = $('btnOverwrite').disabled = dur < 0.05 || !edits;
