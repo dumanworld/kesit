@@ -328,8 +328,9 @@
     const compressed = !!opts.compress && opts.compress !== 'high';
     const speed = speedOf(opts);
     const needsEncode = !!opts.crop || !!opts.resize || !!opts.overlay || compressed || !!opts.target || !!(opts.level && LEVELS[opts.level]) || speed !== 1;
-    // h264: her yerde açılsın (panoya kopya: WhatsApp HEVC 10 biti kabul etmiyor). Kodek seçimi yalnız uzantıya bakar.
-    const encOut = opts.h264 ? '.h264' : output;
+    // Varsayılan H.264: her yerde açılır (WhatsApp HEVC'yi "desteklenmiyor" diye reddediyordu). HEVC yalnız opts.hevc ile.
+    // Kodek seçimi yalnız uzantıya bakar; '.h264' uzantısı HEVC dışı yola düşürür.
+    const encOut = opts.hevc && !opts.h264 ? output : '.h264';
     const spV = speed !== 1 ? `setpts=PTS/${speed}` : '';
     const spA = speed !== 1 ? atempoChain(speed) : '';
     const spOut = speed !== 1 ? ['-fps_mode:v', 'cfr'] : [];

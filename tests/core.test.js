@@ -128,7 +128,7 @@ async function t(name, fn) {
     assert.strictEqual(F.targetPlan(info, 100 * 1e6, { encoder: 'nvenc', resize: 720 }).resize, 720);
     const cpu = F.targetPlan(info, 20 * 1e6, { encoder: 'x264' });
     assert(cpu.resize <= (mid.resize || 1080), 'işlemcide (H.264) daha erken küçülür');
-    const a = F.buildExportPlan({ input: L, output: o('h.mp4'), info: land, segments: [[0, land.duration]], quality: 'precise', target: { v: 1500, a: 96 }, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
+    const a = F.buildExportPlan({ input: L, output: o('h.mp4'), info: land, segments: [[0, land.duration]], quality: 'precise', target: { v: 1500, a: 96 }, encoder: 'nvenc', hevc: true, tmpDir: OUT }).steps[0].args;
     assert(a.includes('hevc_nvenc') && a[a.indexOf('-b:v') + 1] === '1500k' && a.includes('-maxrate') && !a.includes('-cq'));
     assert.strictEqual(a[a.indexOf('-b:a') + 1], '96k');
     assert(!F.smartCutEligible({ info: land, output: o('h.mp4'), target: { v: 1, a: 1 }, canRotate: true }));
@@ -159,16 +159,16 @@ async function t(name, fn) {
     assert(F.levelCq('medium', 50, 100) < LV.start, 'küçük çıktı: cq azalır (kalite artar)');
     assert.strictEqual(F.levelCq('medium', 1e9, 1), LV.hi, 'zaten sıkıştırılmış: en düşük kalitede kalır');
     assert.strictEqual(F.levelCq('medium', 1, 1e9), LV.lo, 'şişkin: en yüksek kalitede kalır');
-    const a = F.buildExportPlan({ input: L, output: o('lv.mp4'), info: land, segments: [[0, 2]], quality: 'precise', level: 'low', cq: 37, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
+    const a = F.buildExportPlan({ input: L, output: o('lv.mp4'), info: land, segments: [[0, 2]], quality: 'precise', level: 'low', cq: 37, encoder: 'nvenc', hevc: true, tmpDir: OUT }).steps[0].args;
     assert(a.includes('hevc_nvenc') && a[a.indexOf('-cq') + 1] === '37' && a[a.indexOf('-b:a') + 1] === '128k');
-    const h = F.buildExportPlan({ input: L, output: o('lv.m4v'), info: land, segments: [[0, 2]], quality: 'precise', level: 'low', cq: 37, encoder: 'nvenc', tmpDir: OUT }).steps[0].args;
+    const h = F.buildExportPlan({ input: L, output: o('lv.m4v'), info: land, segments: [[0, 2]], quality: 'precise', level: 'low', cq: 37, encoder: 'nvenc', hevc: true, tmpDir: OUT }).steps[0].args;
     assert(h.includes('h264_nvenc') && h[h.indexOf('-cq') + 1] === '35', 'm4v: H.264, cq − 2');
     const x = F.buildExportPlan({ input: L, output: o('lv.mp4'), info: land, segments: [[0, 2]], quality: 'precise', level: 'medium', cq: 34, encoder: 'x264', tmpDir: OUT }).steps[0].args;
     assert.strictEqual(x[x.indexOf('-crf') + 1], '23');
     assert(!F.smartCutEligible({ info: land, output: o('lv.mp4'), level: 'high', canRotate: true }));
   });
   await t('ekran kartı (NVENC) seçilince h264_nvenc ve cq kullanılır; hata metni tanınır', () => {
-    const n = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', tmpDir: OUT });
+    const n = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', hevc: true, tmpDir: OUT });
     const a = n.steps[0].args;
     assert(a.includes('hevc_nvenc') && a.includes('hvc1')); assert.strictEqual(a[a.indexOf('-cq') + 1], '36'); assert(!a.includes('-crf')); assert.strictEqual(a[a.indexOf('-pix_fmt') + 1], 'p010le');
     assert(F.buildExportPlan({ input: L, output: o('n.m4v'), info: land, segments: [[0, 2]], quality: 'precise', compress: 'medium', encoder: 'nvenc', tmpDir: OUT }).steps[0].args.includes('h264_nvenc'), 'm4v H.264 kalır');
@@ -189,7 +189,7 @@ async function t(name, fn) {
     assert(g2.includes('-display_rotation 0 -noautorotate'), 'döndürme etiketi çıktıda kalmamalı');
     assert(!ga.includes('-display_rotation')); assert.strictEqual(ga[ga.indexOf('-cq') + 1], '26');
     // HEVC: orijinal boyutta cq 36/39, küçültmede 34/37 (kart yolu da normal yol da)
-    const cqOf = (x) => { const r = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', encoder: 'nvenc', tmpDir: OUT, ...x }).steps[0].args; return r[r.indexOf('-cq') + 1]; };
+    const cqOf = (x) => { const r = F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', encoder: 'nvenc', hevc: true, tmpDir: OUT, ...x }).steps[0].args; return r[r.indexOf('-cq') + 1]; };
     assert.strictEqual(cqOf({ compress: 'low' }), '39'); assert.strictEqual(cqOf({ compress: 'medium', resize: 720 }), '34');
     assert.strictEqual(cqOf({ compress: 'low', resize: 720 }), '37'); assert.strictEqual(cqOf({ compress: 'medium', resize: 720, noGpuScale: true }), '34');
     assert.notStrictEqual(F.buildExportPlan({ input: L, output: o('n.mp4'), info: land, segments: [[0, 2]], quality: 'precise', resize: 720, encoder: 'nvenc', noGpuScale: true, tmpDir: OUT }).quality, 'gpu');
@@ -376,9 +376,10 @@ async function t(name, fn) {
   await run('hız 4× + 9:16 kırp + çizim', { input: L, output: o('sp3.mp4'), info: land, segments: [[0, 8]], quality: 'precise', speed: 4, overlay: OV, crop: { x: (960 - 304) / 1920, y: 0, w: 0.31640625, h: 1, ratio: 9 / 16 } }, { dur: 2, w: 608, h: 1080 });
   await run('hız 0,25× + iki parça + çizim + sessiz', { input: L, output: o('sp4.mp4'), info: land, segments: [[0, 0.5], [2, 2.5]], quality: 'precise', speed: 0.25, overlay: OV, mute: true }, { dur: 4, audio: false });
   await run('hız 1,5× + 720p + Orta', { input: L, output: o('sp5.mp4'), info: land, segments: [[0, 6]], quality: 'precise', speed: 1.5, resize: 720, level: 'medium' }, { dur: 4, h: 720 });
-  await t('panoya kopya: aşamada da H.264 (HEVC değil)', () => {
-    const args = (h264, resize) => F.buildExportPlan({ input: L, output: o('h.mp4'), info: land, segments: [[0, 4]], quality: 'precise', level: 'low', cq: 35, resize, encoder: 'nvenc', h264, tmpDir: OUT }).steps[0].args.join(' ');
+  await t('varsayılan ve panoya kopya H.264; HEVC yalnız istenirse', () => {
+    const args = (h264, resize) => F.buildExportPlan({ input: L, output: o('h.mp4'), info: land, segments: [[0, 4]], quality: 'precise', level: 'low', cq: 35, resize, encoder: 'nvenc', h264, hevc: !h264, tmpDir: OUT }).steps[0].args.join(' ');
     assert(/hevc_nvenc/.test(args(false, 0)));
+    assert(/h264_nvenc/.test(F.buildExportPlan({ input: L, output: o('h.mp4'), info: land, segments: [[0, 4]], quality: 'precise', level: 'low', cq: 35, encoder: 'nvenc', tmpDir: OUT }).steps[0].args.join(' ')), 'varsayılan H.264');
     for (const r of [0, 720]) { assert(/h264_nvenc/.test(args(true, r)), args(true, r)); assert(!/p010le|hevc/.test(args(true, r))); }
   });
   await t('boş seçim hatası', () => {
