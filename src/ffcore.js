@@ -199,6 +199,17 @@
   // Görüntüye dokunulmuyorsa (kırpma, küçültme, kalite, çizim, HDR yok) yalnız kesim noktasından sonraki ilk anahtar
   // kareye kadar olan kısa bölüm kodlanır; anahtar kareden anahtar kareye olan gövde olduğu gibi kopyalanır.
   // Kesim yine kare doğruluğunda olur, gövde kayıpsız kalır ve uzun videolarda kayıt birkaç kat hızlanır.
+  // ---- Hız (kayıtta uygulanır, önizlemede değil) ----
+  // Görüntü setpts ile, ses atempo ile (perde değişmez). atempo'lar 0,5–2 aralığında zincirlenir.
+  // Kare hızı kaynağınki kalır (-fps_mode cfr): hızlıda kareler atlanır, yavaşta tekrarlanır.
+  const speedOf = (opts) => (opts && opts.speed > 0 && Math.abs(opts.speed - 1) > 1e-3 ? +opts.speed : 1);
+  function atempoChain(s) {
+    const f = [];
+    while (s > 2 + 1e-9) { f.push(2); s /= 2; }
+    while (s < 0.5 - 1e-9) { f.push(0.5); s /= 0.5; }
+    f.push(+s.toFixed(6));
+    return f.map((x) => `atempo=${x}`).join(',');
+  }
   const SMART_PROFILES = { High: 'high', Main: 'main', 'Constrained Baseline': 'baseline', Baseline: 'baseline' };
   function smartCutEligible(opts) {
     const { info } = opts;
@@ -206,7 +217,7 @@
     if (!/^yuvj?420p$/.test(info.pixFmt) || info.hdr || !COPY_SAFE_FORMAT.has(info.format)) return false;
     if (!MOV_LIKE.has(path.extname(opts.output || '').toLowerCase())) return false;
     if (info.rotation && !opts.canRotate) return false; // döndürme etiketini yazmak için ffmpeg 7+ (-display_rotation) gerekir
-    if (opts.quality === 'fast' || opts.crop || opts.resize || opts.overlay || opts.target || opts.level || (opts.compress && opts.compress !== 'high')) return false;
+    if (opts.quality === 'fast' || opts.crop || opts.resize || opts.overlay || opts.target || opts.level || speedOf(opts) !== 1 || (opts.compress && opts.compress !== 'high')) return false;
     return !videoFilter(opts).vf;
   }
   // Video paketlerinin listesi (zaman ve anahtar kare bilgisi); ffprobe olmadan.
@@ -315,7 +326,14 @@
     const end = Math.max(start, Math.min(opts.end, D));
     const withAudio = info.hasAudio && !opts.mute;
     const compressed = !!opts.compress && opts.compress !== 'high';
-    const needsEncode = !!opts.crop || !!opts.resize || !!opts.overlay || compressed || !!opts.target || !!(opts.level && LEVELS[opts.level]);
+    const speed = speedOf(opts);
+    const needsEncode = !!opts.crop || !!opts.resize || !!opts.overlay || compressed || !!opts.target || !!(opts.level && LEVELS[opts.level]) || speed !== 1;
+    const spV = speed !== 1 ? `setpts=PTS/${speed}` : '';
+    const spA = speed !== 1 ? atempoChain(speed) : '';
+    const spOut = speed !== 1 ? ['-fps_mode:v', 'cfr'] : [];
+    const spJoin = (vf) => [vf, spV].filter(Boolean).join(',');
+    // filter_complex'in sonundaki [v] çıkışına hız eklenir
+    const spTail = (fc) => (spV ? fc.replace(/\[v\]$/, '[vs]') + `;[vs]${spV}[v]` : fc);
     let quality = needsEncode ? 'precise' : opts.quality;
     const { vf, outW, outH } = videoFilter(opts);
     const scaled = /scale=/.test(vf);
@@ -349,7 +367,7 @@
     const whole = segments.length === 1 && segments[0][0] <= EPS && segments[0][1] >= D - EPS;
     if (quality === 'precise' && whole && !needsEncode && !vf && canCopyTo(info, withAudio, path.extname(output).toLowerCase())) quality = 'fast';
 
-    const outDuration = segments.reduce((s, [a, b]) => s + (b - a), 0);
+    const outDuration = segments.reduce((s, [a, b]) => s + (b - a), 0) / speed;
     const ext = path.extname(output).toLowerCase();
     const movflags = MOV_LIKE.has(ext) ? ['-movflags', '+faststart'] : [];
     const mapA = withAudio ? ['-map', '0:a:0?'] : [];
@@ -391,7 +409,8 @@
       const args = ['-y', '-hide_banner'];
       if (segments.length === 1) {
         const [a, b] = segments[0];
-        args.push(...hwIn, '-ss', fmt(a), '-i', input, '-t', fmt(b - a), '-map', '0:v:0', ...mapA, '-vf', chain);
+        args.push(...hwIn, '-ss', fmt(a), '-i', input, '-t', fmt((b - a) / speed), '-map', '0:v:0', ...mapA, '-vf', spJoin(chain));
+        if (withAudio && spA) args.push('-af', spA);
       } else {
         const n = segments.length;
         for (const [a, b] of segments) { args.push(...hwIn); if (a > 0) args.push('-ss', fmt(a)); args.push('-t', fmt(b - a), '-i', input); }
@@ -401,11 +420,12 @@
           if (withAudio) fc += `[${i}:a:0]asetpts=PTS-STARTPTS[a${i}];`;
           ins += withAudio ? `[v${i}][a${i}]` : `[v${i}]`;
         }
-        fc += withAudio ? `${ins}concat=n=${n}:v=1:a=1[v][a]` : `${ins}concat=n=${n}:v=1:a=0[v]`;
+        fc += withAudio ? `${ins}concat=n=${n}:v=1:a=1[vx][ac];[ac]${spA || 'anull'}[a];` : `${ins}concat=n=${n}:v=1:a=0[vx];`;
+        fc += `[vx]${spV || 'null'}[v]`;
         args.push('-filter_complex', fc, '-map', '[v]');
         if (withAudio) args.push('-map', '[a]');
       }
-      args.push(...enc, ...PROGRESS, output);
+      args.push(...enc, ...spOut, ...PROGRESS, output);
       steps.push({ args, duration: outDuration, label: 'Kodlanıyor' });
       return { steps, tmpFiles, outDuration, outW, outH, quality: 'gpu' };
     }
@@ -421,13 +441,14 @@
         const [a, b] = segments[0];
         const args = ['-y', '-hide_banner', ...hw, '-ss', fmt(a), '-i', input];
         if (opts.overlay) {
-          args.push('-i', opts.overlay, '-t', fmt(b - a), '-filter_complex', overlayGraph('[0:v:0]', '[1:v]', opts), '-map', '[v]', ...mapA);
+          args.push('-i', opts.overlay, '-t', fmt((b - a) / speed), '-filter_complex', spTail(overlayGraph('[0:v:0]', '[1:v]', opts)), '-map', '[v]', ...mapA);
         } else {
-          args.push('-t', fmt(b - a), '-map', '0:v:0', ...mapA);
-          if (vf) args.push('-vf', vf);
+          args.push('-t', fmt((b - a) / speed), '-map', '0:v:0', ...mapA);
+          if (spJoin(vf)) args.push('-vf', spJoin(vf));
         }
-        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, output, scaled, opts.target, lvOf(opts)), ...PROGRESS, output);
-        steps.push({ args, duration: b - a, label: 'Kodlanıyor' });
+        if (withAudio && spA) args.push('-af', spA);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, output, scaled, opts.target, lvOf(opts)), ...spOut, ...PROGRESS, output);
+        steps.push({ args, duration: (b - a) / speed, label: 'Kodlanıyor' });
       } else {
         // Her parça ayrı bir giriş olarak açılır ve concat ile birleştirilir (2 ya da daha çok parça).
         const n = segments.length;
@@ -444,11 +465,11 @@
           if (withAudio) fc += `[${i}:a:0]asetpts=PTS-STARTPTS[a${i}];`;
           ins += withAudio ? `[v${i}][a${i}]` : `[v${i}]`;
         }
-        fc += withAudio ? `${ins}concat=n=${n}:v=1:a=1[vc][a];` : `${ins}concat=n=${n}:v=1:a=0[vc];`;
-        fc += opts.overlay ? overlayGraph('[vc]', `[${n}:v]`, opts) : `[vc]${vf || 'null'}[v]`;
+        fc += withAudio ? `${ins}concat=n=${n}:v=1:a=1[vc][ac];[ac]${spA || 'anull'}[a];` : `${ins}concat=n=${n}:v=1:a=0[vc];`;
+        fc += spTail(opts.overlay ? overlayGraph('[vc]', `[${n}:v]`, opts) : `[vc]${vf || 'null'}[v]`);
         args.push('-filter_complex', fc, '-map', '[v]');
         if (withAudio) args.push('-map', '[a]');
-        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, output, scaled, opts.target, lvOf(opts)), ...PROGRESS, output);
+        args.push(...encodeArgs(withAudio, info.hdr, opts.compress, opts.encoder, scaled, output, scaled, opts.target, lvOf(opts)), ...spOut, ...PROGRESS, output);
         steps.push({ args, duration: outDuration, label: 'Kodlanıyor' });
       }
     } else {
@@ -554,7 +575,7 @@
   const nvencFailed = (stderr) => /nvenc|nvcuda|cuda|OpenEncodeSession|No capable devices|Error (while )?opening encoder|Could not open encoder/i.test(stderr || '');
 
   return {
-    nvencFailed, parseProbe, targetPlan, LEVELS, levelCq, buildExportPlan, smartCutEligible, packetArgs, idrArgs, markIdr, parsePackets, openGop, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
+    nvencFailed, parseProbe, targetPlan, atempoChain, LEVELS, levelCq, buildExportPlan, smartCutEligible, packetArgs, idrArgs, markIdr, parsePackets, openGop, frameArgs, thumbArgs, proxyArgs, lastError, friendlyError,
     probeError: (stderr) => /No such file|Invalid data found|could not find codec|Permission denied/i.test(stderr) && !/Duration:/.test(stderr)
   };
 });

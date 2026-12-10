@@ -154,7 +154,7 @@
     const overwrite = !!opts.overwrite;
     if (overwrite) {
       const ext = P.extname(opts.input).toLowerCase();
-      const q = opts.crop || opts.resize || opts.target || opts.level || (opts.compress && opts.compress !== 'high') ? 'precise' : opts.quality;
+      const q = opts.crop || opts.resize || opts.target || opts.level || (opts.speed && opts.speed !== 1) || (opts.compress && opts.compress !== 'high') ? 'precise' : opts.quality;
       if (q === 'precise' && ext === '.webm') {
         return { ok: false, error: 'WebM dosyasının üzerine hassas modda yazılamıyor. Farklı kaydet ile MP4 olarak kaydet.' };
       }
@@ -274,7 +274,7 @@
     try {
       const attempt = async (noGpuScale) => {
         const plan = C.buildExportPlan({ input: o.input, output: out, info: o.info, segments: segs, quality: 'precise',
-          crop: o.crop, resize: o.resize, compress: o.compress, level: o.level, cq: o.cq, mute: o.mute, canRotate: true, noGpuScale,
+          crop: o.crop, resize: o.resize, compress: o.compress, level: o.level, cq: o.cq, mute: o.mute, speed: o.speed, canRotate: true, noGpuScale,
           encoder: nvencOk === false ? 'x264' : 'nvenc', tmpDir: dir });
         for (const st of plan.steps) {
           if (seq !== sampleSeq) throw Object.assign(new Error('eski'), { stale: true });
@@ -304,7 +304,7 @@
   async function resolveLevel(o) {
     const L = C.LEVELS[o.level];
     if (!L) return null;
-    const key = JSON.stringify([o.input, o.size, o.segments, o.crop, o.resize, o.level, o.mute, o.ext, nvencOk === false]);
+    const key = JSON.stringify([o.input, o.size, o.segments, o.crop, o.resize, o.level, o.mute, o.ext, o.speed || 1, nvencOk === false]);
     if (levelCache.key === key) return levelCache.val;
     const info = o.info, D = info.duration || 1;
     const kept = (o.segments && o.segments.length ? o.segments : [[0, D]]);
@@ -313,9 +313,11 @@
     const manual = G.videoFilter({ info: { ...info, hdr: false }, crop: o.crop, resize: o.resize || 0 });
     // Kırpılan ya da elle küçültülen videoda hedef de piksel payıyla iner (aşama yine benzer kalite demek)
     const pf = Math.min(1, (manual.outW * manual.outH) / ((info.width * info.height) || 1)) ** 0.75;
-    const target = (o.size || 0) * (outDur / D) * L.ratio * pf;
+    // Hızlandırılan videoda kareler atlanır, dosya da o kadar küçülür; yavaşlatılanda tekrarlanan kareler neredeyse yer kaplamaz
+    const sf = o.speed > 1 ? 1 / o.speed : 1;
+    const target = (o.size || 0) * (outDur / D) * L.ratio * pf * sf;
     const resize = o.resize || 0; // çözünürlük kendiliğinden düşürülmez (ölçümde çoğu videoda daha kötüydü)
-    const sample = (cq) => sampleBitrate({ input: o.input, info, segments: kept, crop: o.crop, resize, mute: o.mute, ext: o.ext, level: o.level, cq });
+    const sample = (cq) => sampleBitrate({ input: o.input, info, segments: kept, crop: o.crop, resize, mute: o.mute, speed: o.speed, ext: o.ext, level: o.level, cq });
     let cq = L.start, bps = 0;
     const r0 = await sample(cq);
     if (r0.stale) return { stale: true };
@@ -343,7 +345,7 @@
     const lv = await resolveLevel({ ...opts, ext: P.extname(opts.overwrite ? opts.input : opts.output).toLowerCase() || '.mp4' });
     const L = C.LEVELS[opts.level];
     const ok = lv && !lv.stale;
-    const kept = ok && lv.keep && !opts.crop && !opts.resize && !opts.overlay;
+    const kept = ok && lv.keep && !opts.crop && !opts.resize && !opts.overlay && !(opts.speed && opts.speed !== 1);
     const D = opts.info.duration || 0;
     const whole = (opts.segments || []).length === 1 && opts.segments[0][0] <= 0.05 && opts.segments[0][1] >= D - 0.05 && !(opts.mute && opts.info.hasAudio);
     const sameKind = (a, b) => { const k = (x) => (/^\.(mp4|mov|m4v)$/i.test(x) ? 'mov' : x.toLowerCase()); return k(P.extname(a)) === k(P.extname(b)); };

@@ -349,6 +349,33 @@ async function t(name, fn) {
     const buf = execFileSync('ffmpeg', ['-v', 'error', '-i', out, '-vf', 'crop=2:2:960:540,format=rgb24', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
     assert(isRed([buf[0], buf[1], buf[2]]));
   });
+  // Hız: kayıtta uygulanır (setpts + atempo); kare hızı kaynağınki kalır, ses görüntüyle aynı uzunlukta
+  const streams = (f) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_streams', f]).toString()).streams;
+  const avSync = (f) => {
+    const st = streams(f), v = st.find((x) => x.codec_type === 'video'), a = st.find((x) => x.codec_type === 'audio');
+    return { fps: eval(v.avg_frame_rate), vd: +v.duration, ad: a ? +a.duration : null };
+  };
+  await t('hız: atempo zinciri 0,5–2 aralığında', () => {
+    assert.strictEqual(F.atempoChain(2), 'atempo=2');
+    assert.strictEqual(F.atempoChain(4), 'atempo=2,atempo=2');
+    assert.strictEqual(F.atempoChain(0.25), 'atempo=0.5,atempo=0.5');
+    assert.strictEqual(F.atempoChain(1.5), 'atempo=1.5');
+  });
+  await t('hız: akıllı kesim ve kopyalama kullanılmaz', () => {
+    assert.strictEqual(F.smartCutEligible({ info: land, output: 'x.mp4', quality: 'precise', speed: 2 }), false);
+    const pl = F.buildExportPlan({ input: L, output: o('sp0.mp4'), info: land, segments: [[0, 10]], quality: 'fast', speed: 2, tmpDir: OUT });
+    assert.strictEqual(pl.quality, 'precise'); assert(Math.abs(pl.outDuration - 5) < 0.01);
+  });
+  await run('hız 2×: tek parça', { input: L, output: o('sp1.mp4'), info: land, segments: [[1, 5]], quality: 'precise', speed: 2 }, { dur: 2, audio: true });
+  await t('hız 2×: 30 fps kalır, ses görüntüyle aynı uzunlukta', () => {
+    const r = avSync(o('sp1.mp4'));
+    assert(Math.abs(r.fps - 30) < 0.5, `fps ${r.fps}`); assert(Math.abs(r.vd - r.ad) < 0.1, JSON.stringify(r));
+  });
+  await run('hız 0,5×: iki parça birleşir', { input: L, output: o('sp2.mp4'), info: land, segments: [[0, 1], [3, 4]], quality: 'precise', speed: 0.5 }, { dur: 4, audio: true });
+  await t('hız 0,5×: ses uzunluğu tutuyor', () => { const r = avSync(o('sp2.mp4')); assert(Math.abs(r.vd - r.ad) < 0.12, JSON.stringify(r)); });
+  await run('hız 4× + 9:16 kırp + çizim', { input: L, output: o('sp3.mp4'), info: land, segments: [[0, 8]], quality: 'precise', speed: 4, overlay: OV, crop: { x: (960 - 304) / 1920, y: 0, w: 0.31640625, h: 1, ratio: 9 / 16 } }, { dur: 2, w: 608, h: 1080 });
+  await run('hız 0,25× + iki parça + çizim + sessiz', { input: L, output: o('sp4.mp4'), info: land, segments: [[0, 0.5], [2, 2.5]], quality: 'precise', speed: 0.25, overlay: OV, mute: true }, { dur: 4, audio: false });
+  await run('hız 1,5× + 720p + Orta', { input: L, output: o('sp5.mp4'), info: land, segments: [[0, 6]], quality: 'precise', speed: 1.5, resize: 720, level: 'medium' }, { dur: 4, h: 720 });
   await t('boş seçim hatası', () => {
     assert.throws(() => F.buildExportPlan({ input: L, output: o('z.mp4'), info: land, start: 0, end: 10, mode: 'remove', quality: 'precise' }), /kalacak/);
   });

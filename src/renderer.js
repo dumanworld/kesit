@@ -119,7 +119,7 @@
   const state = {
     file: null, info: null, duration: 0, srcExt: '.mp4',
     inT: 0, outT: 0, now: 0, segs: [], cropEdit: false, cutEdit: false, // segs: kalacak parçalar [[başlangıç, bitiş], …], sıralı ve çakışmasız
-    mode: 'keep', quality: 'precise', ratioKey: 'orig', crop: null, mute: false, resize: 0, level: 'orig', // level: Orijinal / Yüksek / Orta / Düşük / Çok düşük; resize: kısa kenar sınırı (0 = orijinal)
+    mode: 'keep', quality: 'precise', ratioKey: 'orig', crop: null, mute: false, resize: 0, level: 'orig', speed: 1, // level: Orijinal / Yüksek / Orta / Düşük / Çok düşük; resize: kısa kenar sınırı (0 = orijinal)
     proxy: false, proxyFor: null, loadToken: 0, loadTimer: null,
     drag: null, cropDrag: null, pendingSeek: null, preview: null, raf: null,
     exporting: false
@@ -158,10 +158,12 @@
     return { vw, vh, va: vw / vh };
   }
   const compressed = () => state.level !== 'orig';
+  const sped = () => state.speed !== 1; // hız yalnız kayıtta uygulanır (önizleme normal hızda)
+  const fmtSpeed = (x) => `${String(x).replace('.', ',')}×`;
   const LEVEL_NAMES = { orig: 'Orijinal', high: 'Yüksek', medium: 'Orta', low: 'Düşük', vlow: 'Çok düşük' };
   const LEVEL_RATIO = { orig: 1, high: 0.8, medium: 0.6, low: 0.4, vlow: 0.2 };
   function effectiveQuality() {
-    return state.crop || state.resize || compressed() || (state.annos && state.annos.length) ? 'precise' : state.quality;
+    return state.crop || state.resize || compressed() || sped() || (state.annos && state.annos.length) ? 'precise' : state.quality;
   }
   // Kaydet'in yapacak bir işi var mı? (değişmemiş dosyayı yeniden kodlayıp üzerine yazmasın)
   function hasEdits() {
@@ -169,7 +171,7 @@
     const half = 0.5 / fps();
     const sg = state.segs;
     const trimmed = !(sg.length === 1 && sg[0][0] <= half && sg[0][1] >= state.duration - half);
-    return trimmed || !!state.crop || !!state.resize || compressed() || state.annos.length > 0 || (state.mute && state.info.hasAudio);
+    return trimmed || !!state.crop || !!state.resize || compressed() || sped() || state.annos.length > 0 || (state.mute && state.info.hasAudio);
   }
   function outputDuration() {
     return state.segs.reduce((s, [a, b]) => s + (b - a), 0);
@@ -705,6 +707,7 @@
       btn.setAttribute('aria-checked', String(n === (state.resize && short > state.resize + 1 ? state.resize : 0)));
     });
     document.querySelectorAll('#segLevel button').forEach((btn) => btn.setAttribute('aria-checked', String(btn.dataset.v === state.level)));
+    document.querySelectorAll('#segSpeed button').forEach((btn) => btn.setAttribute('aria-checked', String(+btn.dataset.v === state.speed)));
     const resOn = state.resize && short > state.resize + 1;
     const vf = G.videoFilter({ info: state.info, crop: state.crop, resize: state.resize });
     const busy = measuring();
@@ -717,10 +720,11 @@
       const t = G.videoFilter({ info: state.info, crop: state.crop, resize: sample.resize });
       dims = `${t.outW}×${t.outH}`;
     }
-    const picture = !!(state.crop || state.resize || state.annos.length);
+    const picture = !!(state.crop || state.resize || state.annos.length || sped());
+    const spd = sped() ? ` · süre ${fmtTime(outputDuration() / state.speed)}` : '';
     if (compressed() && !busy && sample.keep && !picture) worse = ' · Video zaten sıkıştırılmış, orijinal kalitede kaydedilecek';
     else if (compressed() && !busy && !grows && sample.short) worse = ' · Video zaten sıkıştırılmış, daha az küçülecek';
-    $('outOptNote').textContent = `${dims}${busy ? ' · boyut hesaplanıyor…' : est ? ` · ≈ ${fmtBytes(est)}` : ''}${grows ? ' · Bu video zaten küçük, sıkıştırmak büyütür' : ''}${worse}`;
+    $('outOptNote').textContent = `${dims}${spd}${busy ? ' · boyut hesaplanıyor…' : est ? ` · ≈ ${fmtBytes(est)}` : ''}${grows ? ' · Bu video zaten küçük, sıkıştırmak büyütür' : ''}${worse}`;
   }
   function renderSummary() {
     if (!state.info) return;
@@ -749,6 +753,7 @@
     // Açık seçenekler kaydetmeden önce görünür kalsın (menü kapalıyken bile)
     const flags = [];
     if (q === 'fast') flags.push('Hızlı');
+    if (sped()) flags.push(`${fmtSpeed(state.speed)} hız, ${fmtTime(dur / state.speed)}`);
     // Ses, çözünürlük, kalite ve dosya boyutu sol üstteki düğmelerde görünüyor
     renderOutOpts(est);
     el.sumFlags.textContent = flags.map((f, i) => (i ? f.toLocaleLowerCase('tr') : f)).join(', ');
@@ -775,12 +780,12 @@
     $('btnMute').title = !state.info || state.info.hasAudio
       ? (muted ? 'Ses kaldırılacak: tıkla, ses kalsın' : 'Ses açık: tıkla, kaydederken ses kaldırılsın')
       : 'Bu videoda ses yok';
-    const forced = !!(state.crop || state.resize || compressed() || state.annos.length);
+    const forced = !!(state.crop || state.resize || compressed() || sped() || state.annos.length);
     el.optFast.disabled = forced;
     el.optFast.checked = effectiveQuality() === 'fast';
     el.optFastWrap.classList.toggle('disabled', forced);
     el.fastHint.textContent = forced
-      ? 'Kırpma, çözünürlük, kalite ya da çizim varken kullanılamaz'
+      ? 'Kırpma, hız, çözünürlük, kalite ya da çizim varken kullanılamaz'
       : 'Yeniden kodlamaz; kesim birkaç kare kayabilir';
   }
   function renderAll() {
@@ -1639,7 +1644,7 @@
     return {
       segs: state.segs.map((x) => x.slice()), ratioKey: state.ratioKey,
       crop: state.crop ? { ...state.crop } : null, annos: (state.annos || []).map((a) => ({ ...a })),
-      mute: state.mute, resize: state.resize, level: state.level, quality: state.quality
+      mute: state.mute, resize: state.resize, level: state.level, speed: state.speed, quality: state.quality
     };
   }
   const snapKey = (s) => JSON.stringify({ ...s, annos: s.annos.map((a) => ({ ...a, src: a.src ? `${a.id}:${a.src.length}` : undefined })) });
@@ -1677,7 +1682,7 @@
     Object.assign(state, {
       segs: s.segs.map((x) => x.slice()), ratioKey: s.ratioKey,
       crop: s.crop ? { ...s.crop } : null, annos: s.annos.map((a) => ({ ...a })),
-      mute: s.mute, resize: s.resize, level: s.level || 'orig', quality: s.quality
+      mute: s.mute, resize: s.resize, level: s.level || 'orig', speed: s.speed || 1, quality: s.quality
     });
     if (!state.annos.some((a) => a.id === state.sel)) state.sel = null;
     el.optMute.checked = state.mute;
@@ -1707,11 +1712,11 @@
   // (bridge.sampleBitrate); ölçüm gelene kadar kaynağın bit hızından kaba bir tahmin gösterilir.
   const CLIP_MAX = 500 * 1024 * 1024;
   const sample = { key: null, base: null, bps: 0, resize: 0, short: false, timer: null, pending: false };
-  const reencodes = () => effectiveQuality() === 'precise' && !!(state.crop || state.resize || compressed() || state.annos.length);
+  const reencodes = () => effectiveQuality() === 'precise' && !!(state.crop || state.resize || compressed() || sped() || state.annos.length);
   // Üstüne kaydetmede çıktı kaynağın uzantısını alır (.m4v vb. H.264 kalır); diğerleri .mp4.
   const sampleExt = () => (saveMode === 'overwrite' ? state.srcExt : '.mp4');
   // Ayarlar değişince eski ölçüm geçersiz; yalnız kesim değişince eski ölçüm yeni ölçüm gelene kadar kullanılır.
-  const baseKey = () => JSON.stringify([state.file, state.crop, state.resize, state.level, state.mute, sampleExt()]);
+  const baseKey = () => JSON.stringify([state.file, state.crop, state.resize, state.level, state.mute, state.speed, sampleExt()]);
   const sampleKey = () => JSON.stringify([baseKey(), state.segs]);
   const measuring = () => reencodes() && sample.base !== baseKey();
   function scheduleSample() {
@@ -1720,7 +1725,7 @@
     sample.pending = true;
     sample.timer = setTimeout(async () => {
       const key = sampleKey(), base = baseKey();
-      const o = { input: state.file, info: state.info, segments: state.segs.map((x) => x.slice()), crop: state.crop, resize: state.resize, mute: state.mute, ext: sampleExt() };
+      const o = { input: state.file, info: state.info, segments: state.segs.map((x) => x.slice()), crop: state.crop, resize: state.resize, mute: state.mute, speed: state.speed, ext: sampleExt() };
       // Aşama seçiliyse ayar (cq, çözünürlük) de burada bulunur; Kaydet aynı sonucu yeniden kullanır
       const r = compressed()
         ? await api.resolveLevel({ ...o, level: state.level, size: state.fileSize })
@@ -1737,7 +1742,7 @@
   }
   function estimateSize() {
     if (!state.info || !state.fileSize || !state.duration) return 0;
-    const picture = !!(state.crop || state.resize || state.annos.length);
+    const picture = !!(state.crop || state.resize || state.annos.length || sped());
     if (compressed() && !measuring() && sample.keep && !picture) return state.fileSize * (outputDuration() / state.duration); // orijinal kalitede kalır
     if (reencodes() && !measuring() && sample.bps) return sample.bps * outputDuration();
     let est = state.fileSize * (outputDuration() / state.duration);
@@ -1746,6 +1751,7 @@
       est *= Math.min(1, (vf.outW * vf.outH) / (state.info.width * state.info.height || 1));
     }
     est *= LEVEL_RATIO[state.level] || 1;
+    if (state.speed > 1) est /= state.speed; // ölçüm gelene kadar kaba tahmin
     return est;
   }
   function fmtBytes(n) {
@@ -1825,7 +1831,7 @@
     const xo = {
       input: file, output, overwrite, info: state.info,
       segments: state.segs.map((x) => x.slice()), quality,
-      crop: state.crop, mute: state.mute, resize: state.resize, compress: 'high', overlay
+      crop: state.crop, mute: state.mute, resize: state.resize, speed: state.speed, compress: 'high', overlay
     };
     let r;
     if (compressed()) r = await api.exportLevel({ ...xo, level: state.level, size: state.fileSize });
@@ -1838,14 +1844,14 @@
       // Kaydedilen (ya da değişmeyen) dosyayı yeniden aç.
       await openFile(file);
       if (r.ok && r.unchanged) {
-        state.level = 'orig';
+        state.level = 'orig'; state.speed = 1;
         renderAll();
         toast('Video zaten sıkıştırılmış, orijinal değişmedi');
         return true;
       }
       if (r.ok) {
-        // Aynı ayarla bir daha kaydetmek videoyu yeniden sıkıştırır (her seferinde yarıya iner): sıfırla
-        state.level = 'orig';
+        // Aynı ayarla bir daha kaydetmek videoyu yeniden sıkıştırır (her seferinde yarıya iner) ya da hızı ikinci kez uygular: sıfırla
+        state.level = 'orig'; state.speed = 1;
         renderAll();
         toast('Kaydedildi', 'ok', [
           { label: 'Geri al', primary: true, fn: () => undoSave(file) },
@@ -1995,7 +2001,7 @@
   }, true);
   onClick($('btnSaveVersion'), () => { setSaveMode('version'); doExport('version'); });
   onClick($('btnOverwrite'), () => { setSaveMode('overwrite'); doExport(true); });
-  for (const [id, key, conv] of [['segRes', 'resize', Number], ['segLevel', 'level', String]]) {
+  for (const [id, key, conv] of [['segSpeed', 'speed', Number], ['segRes', 'resize', Number], ['segLevel', 'level', String]]) {
     $(id).addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b || b.disabled || !state.info) return;
