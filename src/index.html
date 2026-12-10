@@ -51,6 +51,10 @@
           <svg class="i-on" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7.5h2.8L10 4.5v11l-3.7-3H3.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 7.3a3.6 3.6 0 0 1 0 5.4M15.2 5.2a6.6 6.6 0 0 1 0 9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           <svg class="i-off" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7.5h2.8L10 4.5v11l-3.7-3H3.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 8l4 4M17 8l-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         </button>
+        <div class="speed-wrap">
+          <button type="button" class="iconbtn speedbtn" id="btnSpeed" aria-haspopup="true" aria-expanded="false" aria-controls="speedMenu" title="Hız: önizlemede ve kaydedilen videoda" disabled><span id="speedLabel">1×</span></button>
+          <div class="ratiomenu speedmenu" id="speedMenu" role="radiogroup" aria-label="Hız" hidden><button type="button" role="radio" class="spd" data-v="0.25" aria-checked="false">0,25×</button><button type="button" role="radio" class="spd" data-v="0.5" aria-checked="false">0,5×</button><button type="button" role="radio" class="spd" data-v="0.75" aria-checked="false">0,75×</button><button type="button" role="radio" class="spd" data-v="1" aria-checked="true">1×</button><button type="button" role="radio" class="spd" data-v="1.5" aria-checked="false">1,5×</button><button type="button" role="radio" class="spd" data-v="2" aria-checked="false">2×</button><button type="button" role="radio" class="spd" data-v="4" aria-checked="false">4×</button></div>
+        </div>
       </div>
     </div>
     <div class="fb-info" id="fbInfo">
@@ -167,10 +171,6 @@
             <svg class="i-off" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7.5h2.8L10 4.5v11l-3.7-3H3.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 8l4 4M17 8l-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           </button>
           <input type="range" id="volume" min="0" max="100" value="100" aria-label="Önizleme ses düzeyi">
-        </div>
-        <div class="speed-wrap">
-          <button type="button" class="tbtn speedbtn" id="btnSpeed" aria-haspopup="true" aria-expanded="false" aria-controls="speedMenu" title="Hız: önizlemede ve kaydedilen videoda" disabled><span id="speedLabel">1×</span></button>
-          <div class="ratiomenu speedmenu" id="speedMenu" role="radiogroup" aria-label="Hız" hidden><button type="button" role="radio" class="spd" data-v="0.25" aria-checked="false">0,25×</button><button type="button" role="radio" class="spd" data-v="0.5" aria-checked="false">0,5×</button><button type="button" role="radio" class="spd" data-v="1" aria-checked="true">Normal</button><button type="button" role="radio" class="spd" data-v="1.5" aria-checked="false">1,5×</button><button type="button" role="radio" class="spd" data-v="2" aria-checked="false">2×</button><button type="button" role="radio" class="spd" data-v="4" aria-checked="false">4×</button></div>
         </div>
       </div>
 

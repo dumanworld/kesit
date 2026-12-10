@@ -1175,11 +1175,12 @@ body.dragging .drop-hint { display: flex; }
 .outopt .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .outopt-note { margin: 0; padding: 0 var(--s2) 4px; font-size: 11.5px; color: var(--text-3); text-align: center; font-variant-numeric: tabular-nums; }
 #segLevel button { flex: 1 1 auto; padding: 0 6px; }
-/* Hız: oynat ve ses düğmesinin yanında; menü yukarı açılır */
+/* Hız: sol üstte Sesli düğmesinin yanında; menü aşağı açılır */
 .speed-wrap { position: relative; display: flex; align-items: center; }
-.speedbtn { min-width: 44px; padding: 0 10px; justify-content: center; font-variant-numeric: tabular-nums; }
+.speedbtn.iconbtn { width: auto; min-width: 36px; padding: 0 8px; justify-content: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-2); }
 .speedbtn.on { background: var(--accent-soft); color: var(--accent); }
-.speedmenu { width: 120px; top: auto; bottom: calc(100% + 8px); left: 0; display: flex; }
+.speedbtn:disabled { color: var(--text-disabled); background: transparent; }
+.speedmenu { width: 120px; top: calc(100% + 6px); bottom: auto; left: 0; display: flex; }
 .speedmenu[hidden] { display: none; }
 .speedmenu:not([hidden]) { animation: menu-in .14s ease-out both; }
 .speedmenu .spd { height: 32px; padding: 0 var(--s2); border: 0; border-radius: var(--r); background: transparent; color: var(--text); font-size: 13px; text-align: left; font-variant-numeric: tabular-nums; }

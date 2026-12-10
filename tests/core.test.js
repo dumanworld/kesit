@@ -360,6 +360,7 @@ async function t(name, fn) {
     assert.strictEqual(F.atempoChain(4), 'atempo=2,atempo=2');
     assert.strictEqual(F.atempoChain(0.25), 'atempo=0.5,atempo=0.5');
     assert.strictEqual(F.atempoChain(1.5), 'atempo=1.5');
+    assert.strictEqual(F.atempoChain(0.75), 'atempo=0.75');
   });
   await t('hız: akıllı kesim ve kopyalama kullanılmaz', () => {
     assert.strictEqual(F.smartCutEligible({ info: land, output: 'x.mp4', quality: 'precise', speed: 2 }), false);
