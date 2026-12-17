@@ -1,7 +1,7 @@
 {
   "name": "kesit",
   "private": true,
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Windows için hızlı video kesme ve kırpma uygulaması",
   "scripts": {
     "dev": "tauri dev",
