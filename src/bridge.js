@@ -191,10 +191,12 @@
       for (const step of plan.steps) {
         if (exportCanceled) throw Object.assign(new Error('İptal edildi'), { killed: true });
         if (step.writeFile) await invoke('fs_write_text', { path: step.writeFile.path, text: step.writeFile.content });
-        emit('export-progress', { p: done / total, label: step.label });
+        // gpu: bu adım videoyu ekran kartıyla mı kodluyor (NVENC); null = kodlama yok (kopyalama)
+        const gpu = step.args.includes('-c:v') ? step.args.some((x) => /_nvenc$/.test(x)) : null;
+        emit('export-progress', { p: done / total, label: step.label, gpu });
         await run(step.args, {
           duration: step.duration,
-          onProgress: (p) => emit('export-progress', { p: (done + p * step.duration) / total, label: step.label }),
+          onProgress: (p) => emit('export-progress', { p: (done + p * step.duration) / total, label: step.label, gpu }),
           onJob: (j) => { exportJob = j; }
         });
         done += step.duration;
@@ -352,7 +354,7 @@
     if (kept && whole) {
       // Videonun tamamı kalıyor: dosyayı olduğu gibi kopyala (kopyalama yolu kaynağın düzenleme listesini
       // uygulamıyordu: başta kesilmiş saniyeler geri geliyordu). Üstüne kaydetmede yapılacak bir şey yok.
-      if (opts.overwrite) return { ok: true, unchanged: true, output: opts.input, size: opts.size, kept: true };
+      if (opts.overwrite || opts.inPlace) return { ok: true, unchanged: true, output: opts.input, size: opts.size, kept: true };
       if (sameKind(opts.input, opts.output)) {
         try {
           await invoke('fs_copy', { from: opts.input, to: opts.output });
@@ -368,10 +370,42 @@
     const st = await invoke('fs_stat', { path: r.output }).catch(() => null);
     return { ...r, size: st && st.size ? st.size : 0, short: !!(ok && lv.short), kept };
   }
-  // Sağ tık menüsü: tüm video, orijinalin yanına ad_kesit.mp4
-  async function shrinkVideo({ input, info, size, level }) {
-    const output = await uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + '_kesit', '.mp4');
-    return exportLevel({ input, output, info, size, level, segments: [[0, info.duration]], quality: 'precise' });
+  // Sağ tık menüsü: tüm video küçültülür ve orijinalin üstüne yazılır.
+  // Güvenli sıra: önce aynı klasörde geçici dosyaya kodlanır; başarılı ve gerçekten küçükse orijinalle yer değiştirir,
+  // orijinal Geri Dönüşüm Kutusu'na gider (yanlışlıkla seçilirse geri alınabilsin). Küçülmediyse orijinale dokunulmaz.
+  // MP4/MOV/M4V/MKV aynı uzantıda kalır; diğerleri (AVI, WMV …) küçülürse aynı adla .mp4 olur
+  // (zaten sıkıştırılmış olduğu için yeniden kodlanmayan dosya eski biçiminde kalır).
+  async function shrinkInPlace({ input, info, size, level, stop = () => false }) {
+    const ext = P.extname(input).toLowerCase();
+    const outExt = ['.mp4', '.mov', '.m4v', '.mkv'].includes(ext) ? ext : '.mp4';
+    const dir = P.dirname(input), base = P.basename(input, P.extname(input));
+    const temp = P.join(dir, `.${base}.kesit-gecici-${Date.now()}${outExt}`);
+    const r = await exportLevel({ input, output: temp, info, size, level, segments: [[0, info.duration]], quality: 'precise', inPlace: true });
+    if (!r.ok) return r;
+    if (r.unchanged) return { ok: true, unchanged: true, output: input, size };
+    if (!(r.size > 0) || r.size >= size * 0.98) {
+      await remove(temp);
+      return { ok: true, unchanged: true, output: input, size };
+    }
+    if (exportCanceled || stop()) { // kodlama bittikten sonra İptal'e basıldı: orijinal yerinde kalsın
+      await remove(temp);
+      return { ok: false, canceled: true };
+    }
+    emit('export-progress', { p: 1, label: 'Dosya değiştiriliyor' });
+    try {
+      if (outExt === ext) {
+        await replaceOriginal(input, temp);
+        const { backupKept } = await commitBackup(); // orijinal Geri Dönüşüm Kutusu'na
+        return { ok: true, output: input, size: r.size, backupKept };
+      }
+      const output = await uniquePath(dir, base, outExt);
+      await retry(() => rename(temp, output), 5);
+      let backupKept = null;
+      try { await retry(() => trash(input), 5); } catch (_) { backupKept = input; }
+      return { ok: true, output, size: r.size, backupKept };
+    } catch (e) {
+      return { ok: false, error: `${C.friendlyError(errObj(e))} Küçültülen video şurada duruyor: ${temp}` };
+    }
   }
 
   // ---- Yakınlaştırma ----
@@ -388,7 +422,7 @@
     if (announce) emit('zoom-changed', z);
     return z;
   }
-  settingsReady.then(() => { if (settings.zoom && settings.zoom !== 1) applyZoom(settings.zoom, false); });
+  settingsReady.then(() => { if (appWindow.label === 'main' && settings.zoom && settings.zoom !== 1) applyZoom(settings.zoom, false); });
 
   // ---- Pencere başlığı ve özel başlık çubuğu ----
   const syncTitle = () => {
@@ -530,7 +564,7 @@
       uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + suffix, ext),
 
     exportVideo,
-    shrinkVideo,
+    shrinkInPlace,
     exportLevel,
     resolveLevel,
     sampleBitrate,

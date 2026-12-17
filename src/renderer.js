@@ -2190,68 +2190,14 @@
   let firstPending = true;
   async function takePending() {
     const list = (await api.takePending().catch(() => [])) || [];
-    const open = list.filter((x) => !x.percent).pop();
+    const open = list.pop();
     if (open) { if (firstPending) openFile(open.path); else requestOpen(open.path); }
     firstPending = false;
-    for (const x of list) if (x.percent) queueShrink(x.path, x.percent);
   }
   api.onPendingFiles(() => takePending());
   takePending();
 
-  // ---------- Sağ tık: Kesit ile küçült (%25 / %50 / %75) ----------
-  // Video açılır, hedef boyuta göre bit hızı ve gerekirse çözünürlük seçilir, sonuç yanına ad_kesit.mp4 olarak kaydedilir.
-  // Birden çok dosya seçilirse sırayla işlenir.
-  const shrinkQueue = [];
-  let shrinking = false;
-  async function queueShrink(path, percent) {
-    // Sağ tık --kucult=N: 20/40/60/80 → Yüksek/Orta/Düşük/Çok düşük (eski 25/50/75 de en yakına)
-    const level = percent <= 30 ? 'high' : percent <= 50 ? 'medium' : percent <= 70 ? 'low' : 'vlow';
-    shrinkQueue.push({ path, level });
-    if (shrinking) return;
-    shrinking = true;
-    try {
-      while (shrinkQueue.length) await shrinkOne(shrinkQueue.shift());
-    } finally {
-      shrinking = false;
-    }
-  }
-  async function shrinkOne({ path, level }) {
-    while (state.exporting) await new Promise((res) => setTimeout(res, 500));
-    if (state.file !== path) {
-      if (!(await confirmLeave())) return;
-      await openFile(path);
-    }
-    if (!state.info || !state.fileSize) return;
-    v.pause();
-    const before = state.fileSize;
-    state.exporting = true;
-    el.exBar.style.transform = 'scaleX(0)';
-    el.exPct.textContent = '%0';
-    el.exLabel.textContent = 'Hazırlanıyor';
-    $('exTitle').textContent = `Küçültülüyor: ${LEVEL_NAMES[level]}`;
-    el.btnCancel.hidden = false;
-    focusBeforeSave = document.activeElement;
-    el.exportModal.hidden = false;
-    setBackgroundInert(true);
-    el.btnCancel.disabled = false;
-    el.btnCancel.focus();
-    const r = await api.shrinkVideo({ input: state.file, info: state.info, size: before, level });
-    state.exporting = false;
-    el.exportModal.hidden = true;
-    setBackgroundInert(false);
-    restoreFocusAfterSave();
-    if (r.ok) {
-      const name = r.output.split(/[\\/]/).pop();
-      toast(`Kaydedildi: ${name} · ${fmtBytes(before)} → ${fmtBytes(r.size)}${r.kept ? ' · Video zaten sıkıştırılmıştı, orijinal kalitede kaydedildi' : r.short ? ' · Video zaten sıkıştırılmıştı, daha az küçüldü' : ''}`, 'ok', [
-        { label: 'Klasörde göster', fn: () => api.showInFolder(r.output) },
-        { label: 'Aç', fn: () => api.openPath(r.output) }
-      ], 15000);
-    } else if (r.canceled) {
-      toast('Küçültme iptal edildi');
-    } else {
-      toast(`Küçültülemedi. ${r.error}`, 'error');
-    }
-  }
+  // Sağ tıkla küçültme ana pencerede değil, ayrı bir küçük ilerleme çubuğunda yapılır (kucult.js).
 
   // ---------- Videoyu kapat ----------
   async function closeFile() {
