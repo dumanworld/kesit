@@ -91,7 +91,7 @@ fn file_from_args(args: &[String]) -> Option<String> {
         .map(|a| std::fs::canonicalize(a).map(|p| simplify(&p)).unwrap_or_else(|_| a.clone()))
 }
 
-/// Sağ tık menüsündeki "Kesit ile küçült": `--kucult=50` → dosyayı %50 küçült.
+/// Sağ tık menüsündeki "Kesit ile küçült": `--kucult=40` → Orta kalite (≈%40 küçük), orijinalin üstüne.
 fn shrink_from_args(args: &[String]) -> Option<u32> {
     args.iter()
         .skip(1)
@@ -437,11 +437,90 @@ struct PendingFile {
     percent: Option<u32>,
 }
 static PENDING: Mutex<Vec<PendingFile>> = Mutex::new(Vec::new());
+/// Sağ tık "Kesit ile küçült" ile gelen dosyalar: ana pencere açılmaz, küçük ilerleme çubuğu işler.
+static SHRINK: Mutex<Vec<PendingFile>> = Mutex::new(Vec::new());
 
 /// Açılış ve sonradan gelen dosyalar (ikinci örnekten). Arayüz açılışta ve "pending-files" olayında çağırır.
 #[tauri::command]
 fn take_pending() -> Vec<PendingFile> {
     std::mem::take(&mut *PENDING.lock().unwrap())
+}
+
+#[tauri::command]
+fn take_shrink() -> Vec<PendingFile> {
+    std::mem::take(&mut *SHRINK.lock().unwrap())
+}
+
+/// Küçültme çubuğu işini bitirince çağırır: sırada yeni dosya yoksa pencereyi kapatır (true).
+/// Kilit altında bakıldığı için kapanırken gelen bir dosya kaybolmaz.
+#[tauri::command]
+fn shrink_done(window: tauri::WebviewWindow) -> bool {
+    let q = SHRINK.lock().unwrap();
+    if !q.is_empty() {
+        return false;
+    }
+    let _ = window.destroy();
+    true
+}
+
+/// Ana pencereyi açar (sağ tıkla küçültürken hiç açılmamış olabilir) ve öne getirir.
+fn open_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+        return;
+    }
+    if let Some(cfg) = app.config().app.windows.iter().find(|w| w.label == "main") {
+        if let Ok(b) = tauri::WebviewWindowBuilder::from_config(app, cfg) {
+            let _ = b.build();
+        }
+    }
+}
+
+/// Sağ tıkla küçültmenin ilerleme çubuğu: ekranın sağ altında küçük bir pencere.
+/// Odağı almaz (focused + focusable false: Windows'ta SW_SHOWNOACTIVATE ve WS_EX_NOACTIVATE),
+/// görev çubuğunda görünmez, iş bitince kendini kapatır.
+fn open_shrink_bar(app: &AppHandle) {
+    if app.get_webview_window("kucult").is_some() {
+        let _ = app.emit_to("kucult", "shrink-files", ());
+        return;
+    }
+    let (w, h) = (360.0, 96.0);
+    let mut b = tauri::WebviewWindowBuilder::new(app, "kucult", tauri::WebviewUrl::App("kucult.html".into()))
+        .title("Kesit ile küçült")
+        .inner_size(w, h)
+        .resizable(false)
+        .maximizable(false)
+        .minimizable(false)
+        .decorations(false)
+        .shadow(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .focusable(false);
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let s = m.scale_factor();
+        let wa = m.work_area();
+        let x = (wa.position.x as f64 + wa.size.width as f64) / s - w - 12.0;
+        let y = (wa.position.y as f64 + wa.size.height as f64) / s - h - 12.0;
+        b = b.position(x, y);
+    }
+    let _ = b.build();
+}
+
+/// Gezgin'den gelen dosyayı uygun kuyruğa koyar: küçült → çubuk, değilse → ana pencere.
+fn queue_from_args(args: &[String]) -> Option<bool> {
+    let f = file_from_args(args)?;
+    match shrink_from_args(args) {
+        Some(p) => {
+            SHRINK.lock().unwrap().push(PendingFile { path: f, percent: Some(p) });
+            Some(true)
+        }
+        None => {
+            PENDING.lock().unwrap().push(PendingFile { path: f, percent: None });
+            Some(false)
+        }
+    }
 }
 
 #[tauri::command]
@@ -816,7 +895,7 @@ fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
         let key = menu_key(ext);
         txt += &format!("[{key}]\r\n@=\"Kesit ile düzenle\"\r\n\"Icon\"=\"{}\"\r\n\r\n", esc(&icon_val));
         txt += &format!("[{key}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" \"%1\"")));
-        // "Kesit ile küçült" alt menüsü: dosyayı hedef boyuta küçültüp yanına kaydeder
+        // "Kesit ile küçült" alt menüsü: dosyayı seçilen kalitede küçültüp orijinalin üstüne kaydeder
         let sub = shrink_key(ext);
         txt += &format!("[{sub}]\r\n\"MUIVerb\"=\"Kesit ile küçült\"\r\n\"Icon\"=\"{}\"\r\n\"SubCommands\"=\"\"\r\n\r\n", esc(&icon_val));
         for (i, (p, label)) in SHRINK_STEPS.iter().enumerate() {
@@ -947,32 +1026,35 @@ pub fn run() {
     }
     let tmp_root = std::env::temp_dir().join(format!("kesit-{}", std::process::id()));
     let _ = std::fs::create_dir_all(&tmp_root);
-    let initial = file_from_args(&args);
-    if let Some(f) = initial {
-        PENDING.lock().unwrap().push(PendingFile { path: f, percent: shrink_from_args(&args) });
-    }
+    // Yalnızca sağ tıkla küçültmek için açıldıysa ana pencere hiç açılmaz
+    let shrink_only = queue_from_args(&args) == Some(true);
     let temp_for_exit = tmp_root.clone();
     std::thread::spawn(clean_clipboard_root);
 
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.set_focus();
-            }
             // Birden çok dosya aynı anda gelebilir (Gezgin'de çoklu seçim); arayüz henüz dinlemiyor olabilir.
-            // Kuyruğa yaz, arayüz hazır olunca ya da bu dürtmeyle take_pending ile alır.
-            if let Some(f) = file_from_args(&argv) {
-                PENDING.lock().unwrap().push(PendingFile { path: f, percent: shrink_from_args(&argv) });
-                let _ = app.emit("pending-files", ());
-            }
+            // Kuyruğa yaz, arayüz hazır olunca ya da bu dürtmeyle take_pending / take_shrink ile alır.
+            // Pencereler ayrı iş parçacığında açılır (Windows'ta olay döngüsünün içinden açmak kilitlenebilir).
+            let shrink = queue_from_args(&argv);
+            let app = app.clone();
+            std::thread::spawn(move || {
+                if shrink == Some(true) {
+                    open_shrink_bar(&app); // ana pencereye dokunulmaz, öne de gelmez
+                } else {
+                    open_main(&app);
+                    if shrink.is_some() {
+                        let _ = app.emit_to("main", "pending-files", ());
+                    }
+                }
+            });
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PendingUpdate::default())
         .on_page_load(|webview, payload| {
-            if !cfg!(debug_assertions) || payload.event() != tauri::webview::PageLoadEvent::Finished {
+            if !cfg!(debug_assertions) || webview.label() != "main" || payload.event() != tauri::webview::PageLoadEvent::Finished {
                 return;
             }
             if let Some(script) = std::env::var_os("KESIT_SELFTEST").and_then(|p| std::fs::read_to_string(p).ok()) {
@@ -981,8 +1063,9 @@ pub fn run() {
         })
         .setup(move |app| {
             let ffmpeg = resolve_ffmpeg(app.handle());
+            // Deneme sürümü (tauri dev) de kaydeder: sağ tık o sürüme gider. Kurulu Kesit açılınca menü yine ona döner.
             #[cfg(windows)]
-            if !cfg!(debug_assertions) {
+            {
                 let data_dir = app.path().app_local_data_dir().ok();
                 register_context_menu(&tmp_root, data_dir.as_deref());
             }
@@ -993,6 +1076,11 @@ pub fn run() {
                 temp_seq: AtomicU32::new(1),
                 ffmpeg,
             });
+            if shrink_only {
+                open_shrink_bar(app.handle());
+            } else {
+                open_main(app.handle());
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1000,7 +1088,7 @@ pub fn run() {
             fs_exists, fs_stat, fs_write_base64, fs_write_text, fs_rename, fs_copy, fs_remove, fs_remove_dir, fs_mkdtemp, temp_root,
             trash_item, set_hidden, reveal, open_path, open_url,
             clipboard_target, clipboard_copy_file, classic_menu_get, classic_menu_set, restart_explorer,
-            take_pending, pick_video, pick_image, pick_save, update_check, update_install,
+            take_pending, take_shrink, shrink_done, pick_video, pick_image, pick_save, update_check, update_install,
             get_settings, set_settings, set_zoom, set_titlebar, selftest_report
         ])
         .build(tauri::generate_context!())
