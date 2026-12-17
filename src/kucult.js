@@ -27,7 +27,7 @@
   }
 
   const queue = [];
-  let done = 0, canceled = false, running = false;
+  let done = 0, canceled = false, running = false, finished = false;
 
   function show({ title, name, note, p = null, error = false }) {
     if (title != null) $('title').textContent = title;
@@ -45,69 +45,90 @@
     show({ note: how, p: label === 'Kalite ayarlanıyor' ? null : p });
   });
 
+  const addAll = (list) => { for (const x of list || []) queue.push({ path: x.path, level: levelOf(x.percent || 40) }); };
+  // Yeni dosyaları kuyruğa alır; iş sürüyorsa (son bekleme dahil) o döngü bunları da işler.
   async function take() {
-    const list = (await invoke('take_shrink').catch(() => [])) || [];
-    for (const x of list) queue.push({ path: x.path, level: levelOf(x.percent || 40) });
+    addAll(await invoke('take_shrink').catch(() => []));
     if (!running) run();
   }
 
   async function shrinkOne({ path, level }, n, total) {
     const name = baseName(path) + (total > 1 ? ` (${n}/${total})` : '');
     show({ title: `Küçültülüyor: ${LEVELS[level]} kalite`, name, note: 'Hazırlanıyor', p: null });
-    const probe = await api.probe(path);
-    if (!probe.ok) return { ok: false, error: probe.error };
-    const r = await api.shrinkInPlace({ input: path, info: probe.info, size: probe.size, level });
-    return { ...r, before: probe.size };
+    try {
+      const probe = await api.probe(path);
+      if (!probe.ok) return { ok: false, error: probe.error };
+      if (canceled) return { ok: false, canceled: true };
+      const r = await api.shrinkInPlace({ input: path, info: probe.info, size: probe.size, level, stop: () => canceled });
+      return { ...r, before: probe.size };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
   }
 
+  function setCloseLabel(close) {
+    $('btnCancel').title = close ? 'Kapat' : 'İptal';
+    $('btnCancel').setAttribute('aria-label', $('btnCancel').title);
+  }
+
+  // Tek döngü: kuyruk boşalınca sonucu gösterir, bu sırada gelen dosyaları da işler, en son pencereyi kapatır.
   async function run() {
+    if (running) return;
     running = true;
-    let lastError = false;
-    while (queue.length && !canceled) {
-      const job = queue.shift();
-      const total = done + 1 + queue.length;
-      const r = await shrinkOne(job, done + 1, total);
-      done++;
-      if (canceled || r.canceled) break;
-      const name = baseName(r.output || job.path);
-      if (!r.ok) {
-        lastError = true;
-        show({ title: 'Küçültülemedi', name, note: r.error || 'Bilinmeyen bir hata oluştu.', error: true });
-      } else if (r.unchanged) {
-        lastError = false;
-        show({ title: 'Zaten küçük', name, note: 'Daha fazla küçülmedi, dosyaya dokunulmadı', p: 1 });
-      } else {
-        lastError = false;
-        const extra = r.backupKept ? ' · Eski dosya Geri Dönüşüm Kutusu\'na gönderilemedi, yanında duruyor' : '';
-        show({ title: 'Küçültüldü', name, note: `${fmtBytes(r.before)} → ${fmtBytes(r.size)}${extra}`, p: 1 });
+    try {
+      for (;;) {
+        canceled = false; finished = false; done = 0;
+        setCloseLabel(false);
+        let lastError = false;
+        while (queue.length && !canceled) {
+          const job = queue.shift();
+          const total = done + 1 + queue.length;
+          const r = await shrinkOne(job, done + 1, total);
+          done++;
+          if (canceled || r.canceled) break;
+          const name = baseName(r.output || job.path);
+          lastError = !r.ok;
+          if (!r.ok) {
+            show({ title: 'Küçültülemedi', name, note: r.error || 'Bilinmeyen bir hata oluştu.', error: true });
+          } else if (r.unchanged) {
+            show({ title: 'Zaten küçük', name, note: 'Daha fazla küçülmedi, dosyaya dokunulmadı', p: 1 });
+          } else {
+            const extra = r.backupKept ? ' · Eski dosya Geri Dönüşüm Kutusu\'na gönderilemedi, yanında duruyor' : '';
+            show({ title: 'Küçültüldü', name, note: `${fmtBytes(r.before)} → ${fmtBytes(r.size)}${extra}`, p: 1 });
+          }
+          if (queue.length) await sleep(lastError ? 4000 : 1200);
+        }
+        if (canceled) {
+          queue.length = 0;
+          show({ title: 'İptal edildi', note: 'Orijinal dosyaya dokunulmadı', p: 0 });
+        }
+        finished = true;
+        setCloseLabel(true);
+        // Sonucu kısa süre göster, sonra kapan. Hata varsa okunabilsin diye daha uzun bekler.
+        await sleep(canceled ? 1200 : lastError ? 10000 : 2500);
+        if (queue.length) continue; // beklerken yeni dosya geldi
+        if (await invoke('shrink_done').catch(() => true)) return; // pencere kapandı
+        addAll(await invoke('take_shrink').catch(() => []));
       }
-      if (queue.length) await sleep(lastError ? 4000 : 1200);
-    }
-    if (canceled) show({ title: 'İptal edildi', note: 'Orijinal dosyaya dokunulmadı', p: 0 });
-    $('btnCancel').title = 'Kapat';
-    $('btnCancel').setAttribute('aria-label', 'Kapat');
-    // Bitti: kısa süre sonucu göster, sonra kapan. Hata varsa okunabilsin diye daha uzun bekler.
-    await sleep(canceled ? 1200 : lastError ? 10000 : 2500);
-    running = false;
-    if (!(await invoke('shrink_done').catch(() => true))) {
-      // Bu arada yeni dosya geldi: devam et
-      canceled = false; done = 0;
-      $('btnCancel').title = 'İptal';
-      $('btnCancel').setAttribute('aria-label', 'İptal');
-      take();
+    } finally {
+      running = false;
     }
   }
 
   $('btnCancel').addEventListener('click', async () => {
-    if (!running || canceled || $('btnCancel').title === 'Kapat') {
+    if (finished || !running) {
+      // Sonuç gösteriliyor: hemen kapat
       queue.length = 0;
       await invoke('shrink_done').catch(() => {});
       window.__TAURI__.window.getCurrentWindow().destroy().catch(() => {});
       return;
     }
+    if (canceled) return; // iptal sürüyor, ikinci tık bir şey yapmaz
     canceled = true;
     queue.length = 0;
-    await api.cancelExport();
+    show({ note: 'İptal ediliyor' });
+    // Kalite ölçülürken basıldıysa kodlama sonradan başlar: bitene kadar durdurmayı sürdür
+    while (running && !finished) { await api.cancelExport(); await sleep(400); }
   });
 
   window.__TAURI__.event.listen('shrink-files', () => take());

@@ -373,8 +373,9 @@
   // Sağ tık menüsü: tüm video küçültülür ve orijinalin üstüne yazılır.
   // Güvenli sıra: önce aynı klasörde geçici dosyaya kodlanır; başarılı ve gerçekten küçükse orijinalle yer değiştirir,
   // orijinal Geri Dönüşüm Kutusu'na gider (yanlışlıkla seçilirse geri alınabilsin). Küçülmediyse orijinale dokunulmaz.
-  // MP4/MOV/M4V/MKV aynı uzantıda kalır; diğerleri (AVI, WMV …) aynı adla .mp4 olur.
-  async function shrinkInPlace({ input, info, size, level }) {
+  // MP4/MOV/M4V/MKV aynı uzantıda kalır; diğerleri (AVI, WMV …) küçülürse aynı adla .mp4 olur
+  // (zaten sıkıştırılmış olduğu için yeniden kodlanmayan dosya eski biçiminde kalır).
+  async function shrinkInPlace({ input, info, size, level, stop = () => false }) {
     const ext = P.extname(input).toLowerCase();
     const outExt = ['.mp4', '.mov', '.m4v', '.mkv'].includes(ext) ? ext : '.mp4';
     const dir = P.dirname(input), base = P.basename(input, P.extname(input));
@@ -385,6 +386,10 @@
     if (!(r.size > 0) || r.size >= size * 0.98) {
       await remove(temp);
       return { ok: true, unchanged: true, output: input, size };
+    }
+    if (exportCanceled || stop()) { // kodlama bittikten sonra İptal'e basıldı: orijinal yerinde kalsın
+      await remove(temp);
+      return { ok: false, canceled: true };
     }
     emit('export-progress', { p: 1, label: 'Dosya değiştiriliyor' });
     try {
