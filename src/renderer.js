@@ -270,6 +270,7 @@
 
   async function confirmLeave() {
     if (asking) return false;
+    commitText();
     if (state.exporting) { toast('Kaydetme sürüyor. Bitmesini bekle ya da iptal et'); return false; }
     if (!hasUnsaved()) return true;
     v.pause();
@@ -827,8 +828,9 @@
       }, 350);
     }
     const src = F.FORMAT[state.srcExt];
-    const over = F.canOverwrite(src, state.level);
-    if (!over && saveMode === 'overwrite') { saveMode = 'version'; renderSaveMode(); }
+    // Üstüne yazmak için çıktı aynı biçimde kalmalı (ölçüm gelene kadar tahmin)
+    const over = src === (res && res.format ? res.format : F.outFormat(src, state.level, false));
+    if (res && !over && saveMode === 'overwrite') { saveMode = 'version'; renderSaveMode(); }
     const d = F.dims(state.info, state.crop, state.resize);
     const size = !edits ? state.fileSize : res && res.blob ? res.blob.size : 0;
     const busy = edits && !res;
@@ -837,7 +839,7 @@
     $('sumBytes').textContent = bytes;
     $('sumState').textContent = ''; el.sumFlags.textContent = '';
     $('btnExportLabel').textContent = 'Kaydet';
-    el.btnExport.disabled = saveMode !== 'saveas' && !edits;
+    el.btnExport.disabled = (saveMode !== 'saveas' && !edits) || (saveMode === 'overwrite' && !over);
     el.btnSaveAs.disabled = $('btnSaveMenu').disabled = $('btnCopy').disabled = false;
     $('btnCopy').title = 'Panoya kopyala (Ctrl Shift C)';
     $('btnSaveVersion').disabled = !edits;
@@ -846,7 +848,8 @@
     document.querySelectorAll('#segScale button').forEach((b) => { b.disabled = false; b.setAttribute('aria-checked', String(+b.dataset.v === state.resize)); });
     document.querySelectorAll('#segLevel button').forEach((b) => { b.disabled = false; b.setAttribute('aria-checked', String(b.dataset.v === state.level)); });
     const change = res && res.blob && !res.kept ? `${fmtBytes(state.fileSize)} → ${bytes}` : bytes;
-    const extra = res && res.kept ? ' · Fotoğraf zaten sıkıştırılmış, daha fazla küçülmüyor'
+    const extra = res && res.kept && src === 'png' ? ' · Bu PNG kalite düşürerek küçülmüyor, çözünürlüğünü düşür'
+      : res && res.kept ? ' · Fotoğraf zaten sıkıştırılmış, daha fazla küçülmüyor'
       : res && res.blob && res.format !== src ? ` · ${res.format.toUpperCase()} olarak kaydedilir` : '';
     $('outOptNote').textContent = `${d.w}×${d.h}${change ? ` · ${change}` : ''}${extra}`;
     scheduleCommit();
@@ -1477,6 +1480,7 @@
   const imgCache = new Map();
   const annoCanvas = $('annoCanvas'), annoHandles = $('annoHandles');
   let annoSeq = 0;
+  let editing = null; // düzenlenen yazının kopyası
   state.annos = [];
   state.sel = null;
   state.tool = null;
@@ -1507,25 +1511,41 @@
     ctx.strokeStyle = RED; ctx.lineWidth = sw;
     ctx.beginPath(); ctx.ellipse((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
   }
-  function drawImageCircle(ctx, a, sw) {
-    const im = getImg(a.src);
-    const bw = Math.max(sw, Math.round(a.r * 0.06));
+  // Görsel: shape 'orig' (kendi şekli) | 'square' | 'circle'; frame: kırmızı çerçeve. Kare ve dairede görsel ortadan kırpılıp doldurulur.
+  function drawImageAnno(ctx, a, sw) {
+    const im = getImg(a.src), circle = a.shape === 'circle';
+    const x = a.cx - a.w / 2, y = a.cy - a.h / 2;
+    const path = (d) => {
+      ctx.beginPath();
+      if (circle) ctx.arc(a.cx, a.cy, a.w / 2 - d, 0, Math.PI * 2); else ctx.rect(x + d, y + d, a.w - 2 * d, a.h - 2 * d);
+    };
+    ctx.imageSmoothingQuality = 'high';
     ctx.save();
-    ctx.beginPath(); ctx.arc(a.cx, a.cy, a.r, 0, Math.PI * 2); ctx.clip();
+    if (a.shape !== 'orig') { path(0); ctx.clip(); }
     if (im.complete && im.naturalWidth) {
-      const s = Math.max((2 * a.r) / im.naturalWidth, (2 * a.r) / im.naturalHeight);
+      const s = Math.max(a.w / im.naturalWidth, a.h / im.naturalHeight);
       const w = im.naturalWidth * s, h = im.naturalHeight * s;
       ctx.drawImage(im, a.cx - w / 2, a.cy - h / 2, w, h);
-    } else { ctx.fillStyle = '#1b1b1d'; ctx.fill(); }
+    }
     ctx.restore();
-    ctx.strokeStyle = RED; ctx.lineWidth = bw;
-    ctx.beginPath(); ctx.arc(a.cx, a.cy, a.r - bw / 2, 0, Math.PI * 2); ctx.stroke();
+    if (!a.frame) return;
+    const bw = Math.min(Math.max(sw, Math.round(Math.min(a.w, a.h) * 0.03)), Math.min(a.w, a.h) / 4);
+    ctx.strokeStyle = RED; ctx.lineWidth = bw; ctx.lineJoin = 'miter';
+    path(bw / 2); ctx.stroke();
   }
-  // Fotoğrafa eklenen görsel: kendi oranında, çerçevesiz (saydam PNG saydam kalır)
-  function drawPicture(ctx, a) {
-    const im = getImg(a.src), b = bbox(a);
-    ctx.imageSmoothingQuality = 'high';
-    if (im.complete && im.naturalWidth) ctx.drawImage(im, b.x1, b.y1, b.x2 - b.x1, b.y2 - b.y1);
+  // Yazı: Arial, satırlar ortalı, (cx, cy) yazının ortası
+  const TEXT_LINE = 1.2;
+  const textFont = (a) => `${a.bold ? '700' : '400'} ${a.size}px Arial, "Liberation Sans", sans-serif`;
+  const textCtx = document.createElement('canvas').getContext('2d');
+  function textBox(a) {
+    const lines = a.text.split('\n');
+    textCtx.font = textFont(a);
+    return { lines, w: Math.max(a.size * 0.3, ...lines.map((l) => textCtx.measureText(l).width)), h: lines.length * a.size * TEXT_LINE };
+  }
+  function drawText(ctx, a) {
+    const { lines } = textBox(a);
+    ctx.font = textFont(a); ctx.fillStyle = a.color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    lines.forEach((l, i) => ctx.fillText(l, a.cx, a.cy + (i - (lines.length - 1) / 2) * a.size * TEXT_LINE));
   }
   function drawScene(ctx, list) {
     const sw = strokeW();
@@ -1533,8 +1553,8 @@
       ctx.save();
       if (a.type === 'arrow') drawArrow(ctx, a, sw);
       else if (a.type === 'ellipse') drawEllipse(ctx, a, sw);
-      else if (a.type === 'image') drawImageCircle(ctx, a, sw);
-      else if (a.type === 'picture') drawPicture(ctx, a);
+      else if (a.type === 'image') drawImageAnno(ctx, a, sw);
+      else if (a.type === 'text') drawText(ctx, a);
       ctx.restore();
     }
   }
@@ -1556,15 +1576,20 @@
     if (!state.info) return;
     const s = annoCanvas.width / state.info.width;
     ctx.setTransform(s, 0, 0, s, 0, 0);
-    drawScene(ctx, state.annos);
+    drawScene(ctx, editing ? state.annos.filter((a) => a.id !== editing.id) : state.annos); // düzenlenen yazı kutuda görünür
     renderHandles();
+    placeTextEdit();
   }
 
   function bbox(a) {
-    if (a.type === 'image') return { x1: a.cx - a.r, y1: a.cy - a.r, x2: a.cx + a.r, y2: a.cy + a.r };
+    if (a.type === 'image' || a.type === 'text') {
+      const { w, h } = a.type === 'text' ? textBox(a) : a;
+      return { x1: a.cx - w / 2, y1: a.cy - h / 2, x2: a.cx + w / 2, y2: a.cy + h / 2 };
+    }
     return { x1: Math.min(a.x1, a.x2), y1: Math.min(a.y1, a.y2), x2: Math.max(a.x1, a.x2), y2: Math.max(a.y1, a.y2) };
   }
   function renderHandles() {
+    const act = document.activeElement, focused = act && act.closest('.abar') ? act.dataset.k : null; // klavyeyle basılan düğmede odak kalsın
     annoHandles.replaceChildren();
     const a = state.annos.find((x) => x.id === state.sel);
     if (!a || !state.info) return;
@@ -1586,11 +1611,131 @@
       annoHandles.appendChild(box);
     }
     if (a.type === 'arrow') { put('ahandle', a.x1, a.y1, 'p1'); put('ahandle', a.x2, a.y2, 'p2'); }
-    else if (a.type === 'ellipse' || a.type === 'picture') { put('ahandle', b.x1, b.y1, 'nw'); put('ahandle', b.x2, b.y1, 'ne'); put('ahandle', b.x1, b.y2, 'sw'); put('ahandle', b.x2, b.y2, 'se'); }
-    else { put('ahandle', a.cx + a.r * Math.SQRT1_2, a.cy + a.r * Math.SQRT1_2, 'r'); }
+    else { put('ahandle', b.x1, b.y1, 'nw'); put('ahandle', b.x2, b.y1, 'ne'); put('ahandle', b.x1, b.y2, 'sw'); put('ahandle', b.x2, b.y2, 'se'); }
     const del = put('adel', b.x2 + 14 / k, b.y1 - 14 / k);
-    del.type = 'button'; del.textContent = '×'; del.title = 'Sil (Delete)'; del.setAttribute('aria-label', 'Çizimi sil');
+    del.type = 'button'; del.textContent = '×'; del.title = 'Sil (Delete)'; del.setAttribute('aria-label', a.type === 'image' ? 'Görseli sil' : a.type === 'text' ? 'Yazıyı sil' : 'Çizimi sil');
+    if ((a.type === 'image' || a.type === 'text') && !state.adrag) renderAnnoBar(a, b, k, focused);
   }
+
+  // ---------- Seçili görselin ve yazının altındaki küçük seçenek çubuğu ----------
+  const SHAPES = [['orig', 'Orijinal', 'Kendi şekli'], ['square', 'Kare', 'Kare içinde'], ['circle', 'Daire', 'Daire içinde']];
+  const TEXT_COLORS = [['#ffffff', 'Beyaz'], ['#000000', 'Siyah'], [RED, 'Kırmızı'], ['#ffd60a', 'Sarı'], ['#0a84ff', 'Mavi']];
+  // Son seçilen biçim yeni eklenenlerde de kullanılır
+  const annoPrefs = { shape: 'circle', frame: true, color: '#ffffff', bold: false };
+  try { Object.assign(annoPrefs, JSON.parse(localStorage.getItem('kesit.anno') || '{}')); } catch (_) { /* depolama yok */ }
+  function setAnnoPref(a, patch) {
+    if (patch.shape && patch.shape !== a.shape) Object.assign(a, shapeSize(a.src, patch.shape, Math.min(a.w, a.h)));
+    Object.assign(a, patch);
+    Object.assign(annoPrefs, patch);
+    try { localStorage.setItem('kesit.anno', JSON.stringify(annoPrefs)); } catch (_) { /* depolama yok */ }
+    annosChanged();
+  }
+  // Kısa kenar aynı kalır; çok uzun görsel kareye sığacak kadar küçülür
+  function shapeSize(src, shape, side) {
+    if (shape !== 'orig') return { w: side, h: side };
+    const im = getImg(src), ar = im.naturalWidth / im.naturalHeight || 1, { W, H } = vdim();
+    const w = ar >= 1 ? side * ar : side, h = ar >= 1 ? side : side / ar;
+    const k = Math.min(1, (W * 0.9) / w, (H * 0.9) / h);
+    return { w: w * k, h: h * k };
+  }
+  function renderAnnoBar(a, b, k, focused) {
+    const bar = document.createElement('div');
+    bar.className = 'abar';
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', a.type === 'image' ? 'Görsel seçenekleri' : 'Yazı seçenekleri');
+    const add = (key, label, title, on, run, cls) => {
+      const n = document.createElement('button');
+      n.type = 'button'; n.dataset.k = key; n.title = title;
+      if (cls) { n.className = cls; n.style.setProperty('--sw', label); n.setAttribute('aria-label', title); } else n.textContent = label;
+      if (on !== null) n.setAttribute('aria-pressed', String(on));
+      n.addEventListener('click', (e) => { if (e.detail > 0) n.blur(); run(); });
+      bar.append(n);
+    };
+    const sep = () => bar.append(document.createElement('i'));
+    if (a.type === 'image') {
+      for (const [v0, label, title] of SHAPES) add(v0, label, title, a.shape === v0, () => setAnnoPref(a, { shape: v0 }));
+      sep();
+      add('frame', 'Kırmızı çerçeve', 'Kırmızı çerçeveyi aç ya da kapat', !!a.frame, () => setAnnoPref(a, { frame: !a.frame }));
+    } else {
+      for (const [hex, name] of TEXT_COLORS) add(hex, hex, name, a.color === hex, () => setAnnoPref(a, { color: hex }), 'asw');
+      sep();
+      add('bold', 'Kalın', 'Kalın yazı', !!a.bold, () => setAnnoPref(a, { bold: !a.bold }));
+      add('edit', 'Düzenle', 'Yazıyı değiştir (çift tıkla)', null, () => editText(a));
+    }
+    annoHandles.append(bar);
+    // Altta yer yoksa üste, orada da yoksa görünen alanın içine
+    const hr = annoHandles.getBoundingClientRect(), vr = el.viewport.getBoundingClientRect(), z = hr.width / annoHandles.clientWidth || 1;
+    let L = (vr.left - hr.left) / z, T = (vr.top - hr.top) / z, R = (vr.right - hr.left) / z, B = (vr.bottom - hr.top) / z;
+    if (el.viewport.classList.contains('crop-focus')) {
+      const c = state.crop, cw = annoHandles.clientWidth, ch = annoHandles.clientHeight;
+      L = Math.max(L, c.x * cw); T = Math.max(T, c.y * ch); R = Math.min(R, (c.x + c.w) * cw); B = Math.min(B, (c.y + c.h) * ch);
+    }
+    const w = bar.offsetWidth, h = bar.offsetHeight, gap = 12;
+    let y = b.y2 * k + gap;
+    if (y + h > B) y = b.y1 * k - gap - h;
+    if (y < T) y = B - h - 4;
+    bar.style.left = `${Math.max(L, Math.min(R - w, ((b.x1 + b.x2) / 2) * k - w / 2))}px`;
+    bar.style.top = `${y}px`;
+    if (focused) { const n = [...bar.children].find((x) => x.dataset.k === focused); if (n) n.focus({ preventScroll: true }); }
+  }
+
+  // ---------- Yazı düzenleme: kutu, yazının tam üstünde aynı boyda durur ----------
+  const textEdit = $('textEdit');
+  function placeTextEdit() {
+    if (!editing || !state.info) return;
+    const a = { ...editing, text: textEdit.value }, k = annoCanvas.clientWidth / vdim().W, t = textBox(a);
+    Object.assign(textEdit.style, {
+      left: `${parseFloat(annoCanvas.style.left) + a.cx * k}px`, top: `${parseFloat(annoCanvas.style.top) + a.cy * k}px`,
+      width: `${t.w * k + a.size * k * 0.6 + 8}px`, height: `${t.h * k + 4}px`,
+      fontSize: `${a.size * k}px`, fontWeight: a.bold ? 700 : 400, lineHeight: TEXT_LINE, color: a.color
+    });
+  }
+  function editText(a) { // a: var olan yazı ya da yeni taslak (henüz listede değil)
+    commitText();
+    commitHistory(); // yazı değişikliği kendi başına bir geri alma adımı olsun
+    editing = { ...a };
+    state.sel = null;
+    textEdit.value = a.text;
+    textEdit.hidden = false;
+    drawAnnos();
+    textEdit.focus({ preventScroll: true });
+    textEdit.select();
+  }
+  function addText() {
+    if (!state.info || state.exporting) return;
+    if (state.tool) setTool(state.tool);
+    setCropEdit(false);
+    v.pause();
+    const c = F.dims(state.info, state.crop, 0).c;
+    editText({ id: ++annoSeq, type: 'text', text: '', cx: c.x + c.w / 2, cy: c.y + c.h / 2, size: Math.max(12, Math.round(Math.min(c.w, c.h) * 0.09)), color: annoPrefs.color, bold: annoPrefs.bold });
+  }
+  function commitText(cancel) {
+    if (!editing) return;
+    const a = { ...editing, text: textEdit.value.replace(/\s+$/, '') };
+    editing = null;
+    textEdit.hidden = true;
+    if (!cancel) {
+      const i = state.annos.findIndex((x) => x.id === a.id);
+      if (!a.text.trim()) { if (i >= 0) state.annos.splice(i, 1); }
+      else if (i >= 0) state.annos[i] = a; else state.annos.push(a);
+    }
+    state.sel = state.annos.some((x) => x.id === a.id) ? a.id : null;
+    if (state.info) { annosChanged(); if (!cancel) commitHistory(); }
+  }
+  textEdit.addEventListener('input', placeTextEdit);
+  textEdit.addEventListener('blur', () => commitText());
+  textEdit.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); commitText(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { commitText(); return; } // yazı bitsin, kaydetme kısayolu çalışsın
+    e.stopPropagation();
+  });
+  for (const t of ['paste', 'click', 'dblclick', 'pointerdown']) textEdit.addEventListener(t, (e) => e.stopPropagation());
+  $('btnText').addEventListener('click', (e) => { if (e.detail > 0) e.currentTarget.blur(); addText(); });
+  el.viewport.addEventListener('dblclick', (e) => {
+    if (!state.info || e.target.closest('.abar, .adel, .ahandle')) return;
+    const hit = hitTest(toVideo(e));
+    if (hit && hit.type === 'text') { e.stopPropagation(); editText(hit); }
+  }, true);
 
   function toVideo(e) {
     const r = annoCanvas.getBoundingClientRect();
@@ -1612,10 +1757,10 @@
         const b = bbox(a), rx = (b.x2 - b.x1) / 2 + p.tol, ry = (b.y2 - b.y1) / 2 + p.tol;
         const nx = (p.x - (b.x1 + b.x2) / 2) / rx, ny = (p.y - (b.y1 + b.y2) / 2) / ry;
         if (nx * nx + ny * ny <= 1) return a;
-      } else if (a.type === 'picture') {
+      } else if (a.type === 'text' || (a.type === 'image' && a.shape !== 'circle')) {
         const b = bbox(a);
         if (p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2) return a;
-      } else if (Math.hypot(p.x - a.cx, p.y - a.cy) <= a.r) return a;
+      } else if (Math.hypot(p.x - a.cx, p.y - a.cy) <= a.w / 2) return a;
     }
     return null;
   }
@@ -1667,26 +1812,15 @@
     const r = await api.clipboardImage().catch(() => null);
     return r ? r.dataUrl : null;
   }
-  async function addPicture(src) {
+  async function addImage(src) {
     const token = state.loadToken, im = getImg(src);
     try { await im.decode(); } catch (_) { /* aşağıda boyuttan anlaşılır */ }
     if (!im.naturalWidth) throw new Error('Görsel okunamadı');
     if (token !== state.loadToken) return;
-    // Görünen alanın (kırpma varsa onun) ortasına, en çok %40'ı kadar
-    const c = F.dims(state.info, state.crop, 0).c;
-    const k = Math.min((c.w * 0.4) / im.naturalWidth, (c.h * 0.4) / im.naturalHeight);
-    const w = im.naturalWidth * k, h = im.naturalHeight * k, x = c.x + (c.w - w) / 2, y = c.y + (c.h - h) / 2;
-    const a = { id: ++annoSeq, type: 'picture', x1: x, y1: y, x2: x + w, y2: y + h, src };
-    state.annos.push(a);
-    state.sel = a.id;
-    if (state.tool) setTool(state.tool);
-    annosChanged();
-  }
-  function addImage(src) {
-    if (isPhoto()) return addPicture(src);
-    const { W, H } = vdim();
-    const a = { id: ++annoSeq, type: 'image', cx: W / 2, cy: H / 2, r: Math.round(Math.min(W, H) * 0.16), src };
-    getImg(a.src);
+    commitText();
+    // Görünen alanın (kırpma varsa onun) ortasına
+    const c = F.dims(state.info, state.crop, 0).c, { shape, frame } = annoPrefs;
+    const a = { id: ++annoSeq, type: 'image', cx: c.x + c.w / 2, cy: c.y + c.h / 2, ...shapeSize(src, shape, Math.min(c.w, c.h) * 0.32), shape, frame, src };
     state.annos.push(a);
     state.sel = a.id;
     if (state.tool) setTool(state.tool);
@@ -1709,7 +1843,7 @@
     try { await addImage(await blobToDataUrl(item.getAsFile())); }
     catch (_) { toast('Panodaki görsel okunamadı', 'error'); }
   });
-  function clearAnnos() { state.annos = []; state.sel = null; state.adrag = null; if (state.tool) setTool(state.tool); drawAnnos(); }
+  function clearAnnos() { commitText(true); state.annos = []; state.sel = null; state.adrag = null; if (state.tool) setTool(state.tool); drawAnnos(); }
 
   document.querySelectorAll('.tool[data-tool]').forEach((b) => b.addEventListener('click', (e) => { if (e.detail > 0) b.blur(); setTool(b.dataset.tool); }));
   // Bilgisayardan görsel: Görsel düğmesi ya da görsel dosyasını pencereye bırakmak
@@ -1742,7 +1876,14 @@
 
   // Videonun üzerindeki basışlar: önce çizim katmanı bakar (yakalama evresi); işi yoksa kadraja / oynatmaya geçer.
   el.viewport.addEventListener('pointerdown', (e) => {
-    if (!state.info || e.button !== 0 || e.target.closest('.ahandle, .adel')) return;
+    if (!state.info || e.button !== 0 || e.target.closest('.ahandle, .adel, .abar, .textedit')) return;
+    if (editing) { // yazı kutusunun dışına basmak yalnızca yazıyı bitirir
+      commitText();
+      state.annoClickGuard = true;
+      e.stopPropagation();
+      e.preventDefault();
+      return;
+    }
     const p = toVideo(e);
     if (!p.inside) return;
     if (state.tool) {
@@ -1775,7 +1916,8 @@
     el.viewport.setPointerCapture(e.pointerId);
   });
   annoHandles.addEventListener('click', (e) => {
-    if (e.target.closest('.adel')) { e.stopPropagation(); deleteSelected(); }
+    e.stopPropagation(); // tutamaç ve çubuk tıklamaları videoyu oynatmasın
+    if (e.target.closest('.adel')) deleteSelected();
   });
 
   el.viewport.addEventListener('pointermove', (e) => {
@@ -1794,24 +1936,18 @@
       }
     } else if (d.mode === 'move') {
       const dx = p.x - d.sx, dy = p.y - d.sy, o = d.o;
-      if (a.type === 'image') { a.cx = clamp(o.cx + dx, 0, W); a.cy = clamp(o.cy + dy, 0, H); }
-      else if (a.type === 'picture') { // ortası fotoğrafın içinde kalır
-        const mx = (o.x1 + o.x2) / 2, my = (o.y1 + o.y2) / 2;
-        const tx = clamp(mx + dx, 0, W) - mx, ty = clamp(my + dy, 0, H) - my;
-        Object.assign(a, { x1: o.x1 + tx, x2: o.x2 + tx, y1: o.y1 + ty, y2: o.y2 + ty });
-      }
+      if (a.type === 'image' || a.type === 'text') { a.cx = clamp(o.cx + dx, 0, W); a.cy = clamp(o.cy + dy, 0, H); }
       else { a.x1 = o.x1 + dx; a.x2 = o.x2 + dx; a.y1 = o.y1 + dy; a.y2 = o.y2 + dy; }
     } else if (d.mode === 'handle') {
       const o = d.o;
       if (a.type === 'arrow') { if (d.h === 'p1') { a.x1 = cx; a.y1 = cy; } else { a.x2 = cx; a.y2 = cy; } }
-      else if (a.type === 'image') { a.r = Math.max(16, Math.hypot(p.x - o.cx, p.y - o.cy)); }
-      else if (a.type === 'picture') { // karşı köşe sabit, oran korunur
-        const w0 = o.x2 - o.x1, h0 = o.y2 - o.y1;
-        const west = d.h.includes('w'), north = d.h.includes('n');
-        const ax = west ? o.x2 : o.x1, ay = north ? o.y2 : o.y1;
-        const k = Math.max((west ? ax - p.x : p.x - ax) / w0, (north ? ay - p.y : p.y - ay) / h0, p.tol * 2 / Math.min(w0, h0));
-        a.x1 = west ? ax - w0 * k : ax; a.x2 = west ? ax : ax + w0 * k;
-        a.y1 = north ? ay - h0 * k : ay; a.y2 = north ? ay : ay + h0 * k;
+      else if (a.type === 'image' || a.type === 'text') { // karşı köşe sabit, oran korunur
+        const b = bbox(o), w0 = b.x2 - b.x1, h0 = b.y2 - b.y1;
+        const sx = d.h.includes('w') ? -1 : 1, sy = d.h.includes('n') ? -1 : 1;
+        const ax = sx < 0 ? b.x2 : b.x1, ay = sy < 0 ? b.y2 : b.y1;
+        const k = Math.max(((p.x - ax) * sx) / w0, ((p.y - ay) * sy) / h0, (p.tol * 1.5) / Math.min(w0, h0));
+        a.cx = ax + (sx * w0 * k) / 2; a.cy = ay + (sy * h0 * k) / 2;
+        if (a.type === 'text') a.size = o.size * k; else { a.w = o.w * k; a.h = o.h * k; }
       }
       else {
         const b = bbox(o);
@@ -2018,6 +2154,7 @@
     const toClipboard = overwrite === 'clipboard';
     const asVersion = overwrite === 'version';
     if (toClipboard || asVersion) overwrite = false;
+    commitText();
     if (!state.info || state.exporting) return;
     if (isPhoto()) return savePhoto(toClipboard ? 'clipboard' : asVersion ? 'version' : overwrite ? 'overwrite' : 'saveas');
     if ((overwrite || asVersion) && !hasEdits()) { toast('Kaydedilecek değişiklik yok'); return; }
@@ -2116,10 +2253,6 @@
   async function savePhoto(mode) {
     const file = state.file, edits = hasEdits();
     if ((mode === 'version' || mode === 'overwrite') && !edits) { toast('Kaydedilecek değişiklik yok'); return false; }
-    if (mode === 'overwrite' && !F.canOverwrite(F.FORMAT[state.srcExt], state.level)) {
-      toast('Bu fotoğraf başka biçimde kaydedilecek, orijinalin üstüne yazılamaz. Yeni dosya olarak kaydet', 'error');
-      return false;
-    }
     state.exporting = true;
     $('exTitle').textContent = mode === 'clipboard' ? 'Panoya hazırlanıyor' : 'Kaydediliyor';
     el.exLabel.textContent = 'Hazırlanıyor'; el.exPct.textContent = ''; el.exBar.style.transform = 'scaleX(1)';
@@ -2129,7 +2262,9 @@
     setBackgroundInert(true);
     let r = null, out = null, error = null;
     try {
-      out = edits ? await photoResult() : { blob: state.photoBlob, ext: state.srcExt, kept: true };
+      // Değişiklik yoksa orijinal dosya; WebP, AVIF ve BMP yine de JPG ya da PNG'ye çevrilir
+      out = edits || !F.canKeep(F.FORMAT[state.srcExt]) ? await photoResult() : { blob: state.photoBlob, ext: state.srcExt, kept: true };
+      if (mode === 'overwrite' && F.FORMAT[out.ext] !== F.FORMAT[state.srcExt]) throw new Error('Bu fotoğraf başka biçimde kaydedilecek, orijinalin üstüne yazılamaz. Yeni dosya olarak kaydet.');
       let output = file;
       if (mode === 'clipboard') output = await api.clipboardTarget({ input: file, ext: out.ext });
       else if (mode === 'version') output = await api.nextVersionPath({ input: file, suffix: '_kesit', ext: out.ext });
@@ -2139,7 +2274,7 @@
         const ext = output ? extOf(output) : '', f = F.FORMAT[ext];
         if (output && f !== F.FORMAT[out.ext]) {
           if (F.MIME[f]) out = await encodePhoto(f);
-          else output += out.ext;
+          else output = await api.nextVersionPath({ input: f ? output : `${output}.x`, suffix: '', ext: out.ext }); // .webp yazılsa da JPG/PNG; var olan dosyanın üstüne yazmaz
         }
       }
       if (!output) r = { canceled: true };
@@ -2616,6 +2751,7 @@
         run: () => { el.optFast.checked = !el.optFast.checked; el.optFast.dispatchEvent(new Event('change')); } },
       '-',
       { label: 'Görsel ekle…', run: pickImage, on: hasFile },
+      { label: 'Yazı ekle', run: addText, on: hasFile },
       { label: 'Görseli yapıştır', keys: 'Ctrl V', run: pasteImage, on: hasFile },
       { label: 'Kırpmayı sıfırla', run: resetCrop, on: () => hasFile() && !!state.crop },
       { label: 'Çizimleri temizle', run: () => { clearAnnos(); annosChanged(); }, on: () => hasFile() && state.annos.length > 0 }
@@ -2811,5 +2947,5 @@
   setTimeout(() => checkUpdate(false), 4000);
 
   // Test kancası (yalnızca geliştirme sırasında kullanılır)
-  window.__kesit = { state, copyToClipboard, estimateSize, openFile, requestOpen, addImageFile, dropImage, photoOut, hasUnsaved, closeFile, openAppMenu, setIn, setOut, seekTo, setRatio };
+  window.__kesit = { state, copyToClipboard, estimateSize, addText, openFile, requestOpen, addImageFile, dropImage, photoOut, hasUnsaved, closeFile, openAppMenu, setIn, setOut, seekTo, setRatio };
 })();

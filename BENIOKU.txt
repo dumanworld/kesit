@@ -19,8 +19,10 @@ NASIL KULLANILIR
    konumla, kenar ve köşelerinden boyutlandır. Çift tık sıfırlar.
    Çizim: üstteki "Ok" ya da "Daire"yi seçip videonun üzerinde sürükle (Shift ile
    tam daire). "Görsel" ile bilgisayardan bir görsel seç, görsel dosyasını pencereye
-   sürükle ya da kopyaladığın görseli Ctrl+V ile yapıştır: kırmızı çerçeveli
-   yuvarlak olarak eklenir. Çizimleri sürükleyerek taşı,
+   sürükle ya da kopyaladığın görseli Ctrl+V ile yapıştır. Görsel seçiliyken altındaki
+   çubuktan şeklini (Orijinal, Kare, Daire) ve kırmızı çerçeveyi seç.
+   "Yazı" ile Arial yazı ekle; rengini ve kalınlığını altındaki çubuktan seç,
+   değiştirmek için çift tıkla. Çizimleri sürükleyerek taşı,
    tutamaçlardan boyutlandır, Delete ya da × ile sil. Kaydederken videoya işlenir.
 4. Kesmek için üstteki "Kes" düğmesine bas, sonra film şeridini kullan
    (Kes kapalıyken şerit yalnızca videoda gezmek içindir): kalan bir kısımda sürüklersen
@@ -40,10 +42,10 @@ pencereye sürükle ya da Ctrl+O. (HEIC ve GIF açılmaz.)
 - Kırpma: videodaki gibi, kenarlardan sürükle ya da "Kırp" ile oran seç.
 - Boyut küçültme: Kaydet'in yanındaki ok. "Kalite" dosyayı küçültür, "Çözünürlük"
   fotoğrafın enini ve boyunu düşürür. Altta kaydedilecek dosyanın boyutu yazar.
-- Görsel ekleme: sağ üstteki "Görsel", sürükle bırak ya da Ctrl+V. Kendi oranında
-  eklenir, saydam PNG saydam kalır. Sürükleyerek taşı, köşelerden boyutlandır.
-JPG'de çekim tarihi ve konum bilgisi korunur. PNG küçültülünce JPG (saydamsa WebP)
-olarak yeni dosyaya kaydedilir.
+Çizim, görsel ve yazı videodaki gibi eklenir.
+JPG'de çekim tarihi ve konum bilgisi korunur. PNG'nin kalitesi düşürülünce JPG
+olarak yeni dosyaya kaydedilir; saydam PNG yine PNG kalır (onu çözünürlük küçültür).
+Kesit hiçbir fotoğrafı WebP olarak kaydetmez: WebP ve AVIF, JPG ya da PNG olur.
 
 PANOYA KOPYALA
 Kaydet'in solundaki düğme (ya da Ctrl+Shift+C) videonun düzenlenmiş halini panoya

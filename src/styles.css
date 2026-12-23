@@ -467,6 +467,25 @@ body.dragging .drop-hint { display: flex; }
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .3);
 }
 .adel:hover { background: #c42b1c; color: #fff; }
+/* Seçili görselin / yazının seçenek çubuğu */
+.abar {
+  position: absolute; display: flex; align-items: center; gap: 2px; padding: 3px; white-space: nowrap; pointer-events: auto;
+  border-radius: 7px; background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px rgba(0, 0, 0, .14), 0 4px 14px rgba(0, 0, 0, .22);
+}
+.abar button { height: 26px; padding: 0 9px; border: 0; border-radius: 5px; background: transparent; color: var(--text); font: inherit; font-size: 12px; }
+.abar button:hover { background: var(--hover); }
+.abar button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.abar button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+.abar i { width: 1px; height: 16px; margin: 0 3px; background: var(--line, rgba(128, 128, 128, .35)); }
+.abar button.asw { width: 26px; padding: 0; display: grid; place-items: center; }
+.abar button.asw::before { content: ''; width: 14px; height: 14px; border-radius: 50%; background: var(--sw); box-shadow: 0 0 0 1px rgba(128, 128, 128, .7); }
+.abar button.asw[aria-pressed="true"]::before { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+.textedit {
+  position: absolute; z-index: 4; transform: translate(-50%, -50%); box-sizing: content-box; margin: 0; padding: 0; border: 0; border-radius: 3px;
+  background: rgba(0, 0, 0, .28); outline: 1px dashed rgba(255, 255, 255, .85); outline-offset: 2px; resize: none; overflow: hidden;
+  font-family: Arial, "Liberation Sans", sans-serif; text-align: center; white-space: pre;
+}
+.textedit::placeholder { color: inherit; opacity: .55; }
 
 /* ---------- Alt şerit: zaman çizelgesi + kontroller ---------- */
 /* Alt şerit: üst çubukla aynı zemin, ayraç yok */

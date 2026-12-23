@@ -393,11 +393,13 @@ async function t(name, fn) {
     assert.strictEqual(PH.outFormat('jpg', 'low', false), 'jpg');
     assert.strictEqual(PH.outFormat('png', 'orig', true), 'png');
     assert.strictEqual(PH.outFormat('png', 'medium', false), 'jpg');
-    assert.strictEqual(PH.outFormat('png', 'medium', true), 'webp');
+    assert.strictEqual(PH.outFormat('png', 'medium', true), 'png');
+    for (const src of ['jpg', 'png', 'webp', 'bmp', 'avif']) for (const l of ['orig', 'low']) for (const al of [true, false]) assert(['jpg', 'png'].includes(PH.outFormat(src, l, al)), 'WebP kaydedilmez');
+    assert.strictEqual(PH.outFormat('webp', 'orig', false), 'jpg');
     assert.strictEqual(PH.outFormat('bmp', 'orig', false), 'png');
     assert.strictEqual(PH.outFormat('avif', 'orig', false), 'jpg');
     assert(PH.isPhoto('.JPG') && !PH.isPhoto('.gif') && PH.isHeic('.HEIC'));
-    assert(PH.canOverwrite('jpg', 'low') && PH.canOverwrite('png', 'orig') && !PH.canOverwrite('png', 'low') && !PH.canOverwrite('bmp', 'orig'));
+    assert(PH.canKeep('jpg') && PH.canKeep('png') && !PH.canKeep('webp') && !PH.canKeep('bmp'));
   });
   await t('fotoğraf: kırpma ve yüzde ile çıktı boyutu', () => {
     const info = { width: 4031, height: 3023, sar: 1 };

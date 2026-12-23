@@ -6,31 +6,30 @@
   else root.KesitPhoto = factory(root.KesitGeometry);
 })(typeof self !== 'undefined' ? self : this, function (G) {
   const FORMAT = { '.jpg': 'jpg', '.jpeg': 'jpg', '.jfif': 'jpg', '.png': 'png', '.webp': 'webp', '.bmp': 'bmp', '.avif': 'avif' };
-  const MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+  const MIME = { jpg: 'image/jpeg', png: 'image/png' }; // yazılan biçimler. WebP açılır ama hiç WebP kaydedilmez
   const isPhoto = (ext) => !!FORMAT[String(ext).toLowerCase()];
   const isHeic = (ext) => /^\.(heic|heif)$/i.test(ext);
 
   // Kalite aşamaları videodakiyle aynı adlar ve aynı yaklaşık hedefler. Önce kalite: her aşamanın bir aralığı var,
   // boyut hedefine o aralığın içinde yaklaşılır. Ölçüm: 6 fotoğraf, 2000×1500, kaynak JPG %95, Chromium kodlayıcısı.
   // Kalan boyut / SSIM: JPG 90 → %76/0,983 · 88 → %62/0,979 · 78 → %43/0,968 · 40 → %21/0,940.
-  // WebP aynı sayıda daha küçük dosya verir; aralıkları o yüzden daha yüksek.
   // orig: kırpma, çizim ya da küçültme için yeniden kodlanırken görünür kayıp olmasın, dosya da boşuna şişmesin.
   const LEVELS = {
-    orig: { ratio: 1, jpg: [90, 95], webp: [92, 97] },
-    high: { ratio: 0.8, jpg: [88, 92], webp: [90, 95] },
-    medium: { ratio: 0.6, jpg: [80, 88], webp: [82, 91] },
-    low: { ratio: 0.4, jpg: [70, 80], webp: [72, 84] },
-    vlow: { ratio: 0.2, jpg: [45, 62], webp: [45, 68] }
+    orig: { ratio: 1, jpg: [90, 95] },
+    high: { ratio: 0.8, jpg: [88, 92] },
+    medium: { ratio: 0.6, jpg: [80, 88] },
+    low: { ratio: 0.4, jpg: [70, 80] },
+    vlow: { ratio: 0.2, jpg: [45, 62] }
   };
 
-  // Hangi biçimde kaydedilecek? PNG sıkıştırılınca JPG olur (saydamsa WebP); tarayıcı BMP ve AVIF yazamaz.
+  // Hangi biçimde kaydedilecek? JPG ya da PNG. Saydam olan PNG kalır (JPG saydamlık taşımaz);
+  // PNG ve BMP kalite düşürülünce JPG olur; WebP ve AVIF her zaman JPG olur.
   function outFormat(src, level, alpha) {
-    if (src === 'jpg' || src === 'webp') return src;
-    if (level === 'orig' && src !== 'avif') return 'png';
-    return alpha ? 'webp' : 'jpg';
+    if (src === 'jpg') return 'jpg';
+    if (alpha) return 'png';
+    return level === 'orig' && (src === 'png' || src === 'bmp') ? 'png' : 'jpg';
   }
-  // Orijinalin üstüne yazılabilir mi: çıktı aynı biçimde kalmalı
-  const canOverwrite = (src, level) => src === 'jpg' || src === 'webp' || (src === 'png' && level === 'orig');
+  const canKeep = (src) => !!MIME[src]; // orijinal dosya olduğu gibi çıktı olabilir mi
 
   // Kırpma (piksel) ve çıktı boyutu. scale: yüzde (75, 50, 25; 0 = orijinal)
   function dims(info, crop, scale) {
@@ -140,7 +139,7 @@
       });
     }
     const touched = o.crop || o.scale || o.draw;
-    if (!touched && !o.format && blob.size >= o.blob.size * 0.98) return { blob: o.blob, ext: o.ext, format: o.src, w, h, kept: true };
+    if (!touched && !o.format && canKeep(o.src) && blob.size >= o.blob.size * 0.98) return { blob: o.blob, ext: o.ext, format: o.src, w, h, kept: true };
     if (format === 'jpg' && o.src === 'jpg') {
       const seg = readExif(new Uint8Array(await o.blob.arrayBuffer()));
       const fixed = seg && fixExif(seg, w, h);
@@ -149,5 +148,5 @@
     return { blob, ext: format === o.src ? o.ext : `.${format}`, format, w, h, kept: false };
   }
 
-  return { FORMAT, MIME, LEVELS, isPhoto, isHeic, outFormat, canOverwrite, dims, pickQuality, readExif, fixExif, insertExif, encode };
+  return { FORMAT, MIME, LEVELS, isPhoto, isHeic, outFormat, canKeep, dims, pickQuality, readExif, fixExif, insertExif, encode };
 });

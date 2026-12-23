@@ -68,6 +68,8 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13L12.5 3.5M7 3.5h5.5V9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button type="button" class="tool" data-tool="ellipse" aria-pressed="false" aria-label="Daire" title="Daire çiz: sürükle, Shift ile tam daire">
         <svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="8" rx="5.5" ry="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
+      <button type="button" class="tool" id="btnText" aria-label="Yazı" title="Yazı ekle: yaz, sonra sürükleyerek yerleştir">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 5V3h10v2M8 3v10M6 13h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button type="button" class="tool" id="btnPaste" aria-label="Görsel" title="Görsel ekle: bilgisayardan seç. Kopyaladığın görseli Ctrl+V ile de yapıştırabilirsin">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.25H3.75a1.5 1.5 0 0 0-1.5 1.5v8.5a1.5 1.5 0 0 0 1.5 1.5h8.5a1.5 1.5 0 0 0 1.5-1.5V7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><path d="M2.6 11.6l3-3.1 2.2 2.2 1.4-1.4 2.3 2.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/><path d="M12.75 1v4.5M10.5 3.25H15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
       </div>
@@ -124,6 +126,7 @@
         </div>
       </div>
       <div class="anno-handles" id="annoHandles" hidden></div>
+      <textarea class="textedit" id="textEdit" rows="1" wrap="off" spellcheck="false" placeholder="Yazı" aria-label="Yazı" hidden></textarea>
     </div>
 
     <div class="empty" id="empty">

@@ -290,7 +290,14 @@
       await ok('fotoğraf Orta kalitede küçülüyor', n1 && m < 0.8, { n1, m });
       K.setRatio('1:1');
       await K.dropImage(media('overlay.png'));
-      await ok('fotoğrafın üstüne görsel eklendi', K.state.annos.length === 1 && K.state.annos[0].type === 'picture');
+      await ok('fotoğrafın üstüne görsel eklendi', K.state.annos.length === 1 && K.state.annos[0].type === 'image');
+      document.querySelector('.abar [data-k="square"]').click();
+      const sq = K.state.annos[0];
+      await ok('görsel kare içinde, kırmızı çerçeveli', sq.shape === 'square' && sq.frame && sq.w === sq.h);
+      document.getElementById('btnText').click();
+      const te = document.getElementById('textEdit');
+      te.value = 'Merhaba İğde'; te.dispatchEvent(new Event('input')); te.dispatchEvent(new Event('blur'));
+      await ok('fotoğrafa yazı eklendi', te.hidden && K.state.annos.length === 2 && K.state.annos[1].text === 'Merhaba İğde');
       document.querySelector('#segScale [data-v="50"]').click();
       await measured(/^600×600/);
       document.getElementById('btnSaveVersion').click();
