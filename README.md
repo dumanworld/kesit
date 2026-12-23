@@ -4,7 +4,7 @@ Windows için hızlı video kesme ve kırpma uygulaması. Videoya sağ tıkla, "
 
 - Kesme: film şeridinde sürükleyerek aralık kes ya da geri ekle; birden çok parça birleştirilerek kaydedilir
 - Kırpma: serbest ya da 9:16, 4:5, 1:1, 16:9
-- Çizim: ok, daire ve görsel (bilgisayardan, sürükle bırak ya da Ctrl+V; kare, daire ya da kendi şeklinde, istersen kırmızı çerçeveli), Arial yazı
+- Çizim: ok, daire, dikdörtgen ve görsel (bilgisayardan, sürükle bırak ya da Ctrl+V; kare, daire ya da kendi şeklinde, istersen kırmızı çerçeveli), Arial yazı (renk, kenarlık, arka plan)
 - Fotoğraf (JPG, PNG, WebP, BMP, AVIF): kırpma, kalite ve çözünürlükle boyut küçültme, üstüne görsel ekleme
 - Kaydet orijinali değiştirmez, aynı klasöre yeni bir dosya (ad_kesit.mp4) yazar; Farklı kaydet yeri ve adı sorar
 - Hassas mod (H.264 MP4, iPhone HDR'yi SDR'ye çevirir) ya da hızlı ve kayıpsız mod

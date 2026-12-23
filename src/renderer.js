@@ -1473,7 +1473,7 @@
   el.optMute.addEventListener('change', () => { state.mute = el.optMute.checked; renderAll(); });
 
 
-  // ---------- Çizimler: ok, daire, yapıştırılan yuvarlak görsel ----------
+  // ---------- Çizimler: ok, daire, dikdörtgen, yapıştırılan yuvarlak görsel ----------
   // Koordinatlar videonun piksel uzayında tutulur (state.info.width × height); böylece kaydederken
   // aynı çizim fonksiyonu tam çözünürlükte saydam bir PNG üretir ve ffmpeg bunu kareye bindirir.
   const RED = '#ff3b30';
@@ -1511,6 +1511,10 @@
     ctx.strokeStyle = RED; ctx.lineWidth = sw;
     ctx.beginPath(); ctx.ellipse((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
   }
+  function drawRect(ctx, a, sw) {
+    ctx.strokeStyle = RED; ctx.lineWidth = sw; ctx.lineJoin = 'round';
+    ctx.strokeRect(Math.min(a.x1, a.x2), Math.min(a.y1, a.y2), Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1));
+  }
   // Görsel: shape 'orig' (kendi şekli) | 'square' | 'circle'; frame: kırmızı çerçeve. Kare ve dairede görsel ortadan kırpılıp doldurulur.
   function drawImageAnno(ctx, a, sw) {
     const im = getImg(a.src), circle = a.shape === 'circle';
@@ -1533,19 +1537,25 @@
     ctx.strokeStyle = RED; ctx.lineWidth = bw; ctx.lineJoin = 'miter';
     path(bw / 2); ctx.stroke();
   }
-  // Yazı: Arial, satırlar ortalı, (cx, cy) yazının ortası
-  const TEXT_LINE = 1.2;
+  // Yazı: Arial, satırlar ortalı, (cx, cy) yazının ortası. stroke: kenarlık rengi, box: arka plan rengi (yoksa null)
+  const TEXT_LINE = 1.2, TEXT_STROKE = 0.16, TEXT_RADIUS = 0.18; // yazı boyunun katı; kenarlığın yarısı harfin altında kalır
   const textFont = (a) => `${a.bold ? '700' : '400'} ${a.size}px Arial, "Liberation Sans", sans-serif`;
   const textCtx = document.createElement('canvas').getContext('2d');
   function textBox(a) {
     const lines = a.text.split('\n');
     textCtx.font = textFont(a);
-    return { lines, w: Math.max(a.size * 0.3, ...lines.map((l) => textCtx.measureText(l).width)), h: lines.length * a.size * TEXT_LINE };
+    const tw = Math.max(a.size * 0.3, ...lines.map((l) => textCtx.measureText(l).width)), th = lines.length * a.size * TEXT_LINE;
+    const lw = a.stroke ? a.size * TEXT_STROKE : 0, px = a.box ? a.size * 0.35 : 0, py = a.box ? a.size * 0.12 : 0;
+    return { lines, tw, th, py, w: tw + lw + px * 2, h: th + py * 2 };
   }
   function drawText(ctx, a) {
-    const { lines } = textBox(a);
-    ctx.font = textFont(a); ctx.fillStyle = a.color; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    lines.forEach((l, i) => ctx.fillText(l, a.cx, a.cy + (i - (lines.length - 1) / 2) * a.size * TEXT_LINE));
+    const { lines, w, h } = textBox(a);
+    const each = (draw) => lines.forEach((l, i) => draw(l, a.cx, a.cy + (i - (lines.length - 1) / 2) * a.size * TEXT_LINE));
+    if (a.box) { ctx.fillStyle = a.box; ctx.beginPath(); ctx.roundRect(a.cx - w / 2, a.cy - h / 2, w, h, a.size * TEXT_RADIUS); ctx.fill(); }
+    ctx.font = textFont(a); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // Önce bütün kenarlıklar: alt satırınki üst satırın harflerini örtmesin
+    if (a.stroke) { ctx.strokeStyle = a.stroke; ctx.lineWidth = a.size * TEXT_STROKE; ctx.lineJoin = 'round'; each((l, x, y) => ctx.strokeText(l, x, y)); }
+    ctx.fillStyle = a.color; each((l, x, y) => ctx.fillText(l, x, y));
   }
   function drawScene(ctx, list) {
     const sw = strokeW();
@@ -1553,6 +1563,7 @@
       ctx.save();
       if (a.type === 'arrow') drawArrow(ctx, a, sw);
       else if (a.type === 'ellipse') drawEllipse(ctx, a, sw);
+      else if (a.type === 'rect') drawRect(ctx, a, sw);
       else if (a.type === 'image') drawImageAnno(ctx, a, sw);
       else if (a.type === 'text') drawText(ctx, a);
       ctx.restore();
@@ -1621,7 +1632,7 @@
   const SHAPES = [['orig', 'Orijinal', 'Kendi şekli'], ['square', 'Kare', 'Kare içinde'], ['circle', 'Daire', 'Daire içinde']];
   const TEXT_COLORS = [['#ffffff', 'Beyaz'], ['#000000', 'Siyah'], [RED, 'Kırmızı'], ['#ffd60a', 'Sarı'], ['#0a84ff', 'Mavi']];
   // Son seçilen biçim yeni eklenenlerde de kullanılır
-  const annoPrefs = { shape: 'circle', frame: true, color: '#ffffff', bold: false };
+  const annoPrefs = { shape: 'circle', frame: true, color: '#ffffff', bold: false, stroke: null, box: null };
   try { Object.assign(annoPrefs, JSON.parse(localStorage.getItem('kesit.anno') || '{}')); } catch (_) { /* depolama yok */ }
   function setAnnoPref(a, patch) {
     if (patch.shape && patch.shape !== a.shape) Object.assign(a, shapeSize(a.src, patch.shape, Math.min(a.w, a.h)));
@@ -1643,22 +1654,35 @@
     bar.className = 'abar';
     bar.setAttribute('role', 'toolbar');
     bar.setAttribute('aria-label', a.type === 'image' ? 'Görsel seçenekleri' : 'Yazı seçenekleri');
+    let row = bar;
     const add = (key, label, title, on, run, cls) => {
       const n = document.createElement('button');
       n.type = 'button'; n.dataset.k = key; n.title = title;
       if (cls) { n.className = cls; n.style.setProperty('--sw', label); n.setAttribute('aria-label', title); } else n.textContent = label;
       if (on !== null) n.setAttribute('aria-pressed', String(on));
       n.addEventListener('click', (e) => { if (e.detail > 0) n.blur(); run(); });
-      bar.append(n);
+      row.append(n);
     };
-    const sep = () => bar.append(document.createElement('i'));
+    const sep = () => row.append(document.createElement('i'));
     if (a.type === 'image') {
       for (const [v0, label, title] of SHAPES) add(v0, label, title, a.shape === v0, () => setAnnoPref(a, { shape: v0 }));
       sep();
       add('frame', 'Kırmızı çerçeve', 'Kırmızı çerçeveyi aç ya da kapat', !!a.frame, () => setAnnoPref(a, { frame: !a.frame }));
     } else {
-      for (const [hex, name] of TEXT_COLORS) add(hex, hex, name, a.color === hex, () => setAnnoPref(a, { color: hex }), 'asw');
-      sep();
+      // Üç satır: yazının, kenarlığın ve arka planın rengi
+      bar.classList.add('rows');
+      const colors = (prop, label) => {
+        row = document.createElement('div');
+        const s = document.createElement('span');
+        s.textContent = label; row.append(s); bar.append(row);
+        for (const [hex, name] of TEXT_COLORS) add(prop + hex, hex, `${label}: ${name}`, a[prop] === hex, () => setAnnoPref(a, { [prop]: hex }), 'asw');
+        sep();
+        if (prop !== 'color') add(`${prop}-yok`, 'Yok', `${label}: Yok`, !a[prop], () => setAnnoPref(a, { [prop]: null }));
+      };
+      colors('stroke', 'Kenarlık');
+      colors('box', 'Arka plan');
+      colors('color', 'Yazı');
+      bar.prepend(row);
       add('bold', 'Kalın', 'Kalın yazı', !!a.bold, () => setAnnoPref(a, { bold: !a.bold }));
       add('edit', 'Düzenle', 'Yazıyı değiştir (çift tıkla)', null, () => editText(a));
     }
@@ -1676,7 +1700,7 @@
     if (y < T) y = B - h - 4;
     bar.style.left = `${Math.max(L, Math.min(R - w, ((b.x1 + b.x2) / 2) * k - w / 2))}px`;
     bar.style.top = `${y}px`;
-    if (focused) { const n = [...bar.children].find((x) => x.dataset.k === focused); if (n) n.focus({ preventScroll: true }); }
+    if (focused) { const n = [...bar.querySelectorAll('button')].find((x) => x.dataset.k === focused); if (n) n.focus({ preventScroll: true }); }
   }
 
   // ---------- Yazı düzenleme: kutu, yazının tam üstünde aynı boyda durur ----------
@@ -1686,7 +1710,9 @@
     const a = { ...editing, text: textEdit.value }, k = annoCanvas.clientWidth / vdim().W, t = textBox(a);
     Object.assign(textEdit.style, {
       left: `${parseFloat(annoCanvas.style.left) + a.cx * k}px`, top: `${parseFloat(annoCanvas.style.top) + a.cy * k}px`,
-      width: `${t.w * k + a.size * k * 0.6 + 8}px`, height: `${t.h * k + 4}px`,
+      width: `${t.tw * k + a.size * k * 0.7 + 8}px`, height: `${t.th * k}px`, padding: `${t.py * k}px 0`,
+      background: a.box || '', borderRadius: a.box ? `${a.size * k * TEXT_RADIUS}px` : '',
+      webkitTextStroke: a.stroke ? `${a.size * k * TEXT_STROKE}px ${a.stroke}` : '',
       fontSize: `${a.size * k}px`, fontWeight: a.bold ? 700 : 400, lineHeight: TEXT_LINE, color: a.color
     });
   }
@@ -1707,7 +1733,7 @@
     setCropEdit(false);
     v.pause();
     const c = F.dims(state.info, state.crop, 0).c;
-    editText({ id: ++annoSeq, type: 'text', text: '', cx: c.x + c.w / 2, cy: c.y + c.h / 2, size: Math.max(12, Math.round(Math.min(c.w, c.h) * 0.09)), color: annoPrefs.color, bold: annoPrefs.bold });
+    editText({ id: ++annoSeq, type: 'text', text: '', cx: c.x + c.w / 2, cy: c.y + c.h / 2, size: Math.max(12, Math.round(Math.min(c.w, c.h) * 0.09)), color: annoPrefs.color, bold: annoPrefs.bold, stroke: annoPrefs.stroke, box: annoPrefs.box });
   }
   function commitText(cancel) {
     if (!editing) return;
@@ -1757,6 +1783,9 @@
         const b = bbox(a), rx = (b.x2 - b.x1) / 2 + p.tol, ry = (b.y2 - b.y1) / 2 + p.tol;
         const nx = (p.x - (b.x1 + b.x2) / 2) / rx, ny = (p.y - (b.y1 + b.y2) / 2) / ry;
         if (nx * nx + ny * ny <= 1) return a;
+      } else if (a.type === 'rect') {
+        const b = bbox(a);
+        if (p.x >= b.x1 - p.tol && p.x <= b.x2 + p.tol && p.y >= b.y1 - p.tol && p.y <= b.y2 + p.tol) return a;
       } else if (a.type === 'text' || (a.type === 'image' && a.shape !== 'circle')) {
         const b = bbox(a);
         if (p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2) return a;
@@ -1930,7 +1959,7 @@
     const cx = clamp(p.x, 0, W), cy = clamp(p.y, 0, H);
     if (d.mode === 'draw') {
       a.x2 = cx; a.y2 = cy;
-      if (a.type === 'ellipse' && e.shiftKey) { // tam daire
+      if (a.type !== 'arrow' && e.shiftKey) { // tam daire ya da kare
         const s = Math.max(Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1));
         a.x2 = a.x1 + Math.sign(a.x2 - a.x1 || 1) * s; a.y2 = a.y1 + Math.sign(a.y2 - a.y1 || 1) * s;
       }
@@ -1954,7 +1983,7 @@
         let x1 = b.x1, y1 = b.y1, x2 = b.x2, y2 = b.y2;
         if (d.h.includes('w')) x1 = cx; else x2 = cx;
         if (d.h.includes('n')) y1 = cy; else y2 = cy;
-        if (e.shiftKey) { // karşı köşe sabit, tam daire
+        if (e.shiftKey) { // karşı köşe sabit, tam daire ya da kare
           const s = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
           if (d.h.includes('w')) x1 = x2 - s; else x2 = x1 + s;
           if (d.h.includes('n')) y1 = y2 - s; else y2 = y1 + s;
@@ -1976,7 +2005,7 @@
         : Math.abs(a.x2 - a.x1) < tiny || Math.abs(a.y2 - a.y1) < tiny;
       if (small) state.annos = state.annos.filter((x) => x !== a);
       else {
-        if (a.type === 'ellipse') Object.assign(a, bbox(a));
+        if (a.type !== 'arrow') Object.assign(a, bbox(a));
         state.sel = a.id;
       }
       setTool(state.tool); // tek seferlik: çizimden sonra seçim kipine dön

@@ -17,12 +17,12 @@ NASIL KULLANILIR
 3. Kırpmak için videonun kenarlarından sürükle (serbest kırpma) ya da videonun
    üstündeki satırdan hazır oran seç: 9:16 (Reels), 4:5 (Gönderi), 1:1, 16:9. Çerçeveyi sürükleyerek
    konumla, kenar ve köşelerinden boyutlandır. Çift tık sıfırlar.
-   Çizim: üstteki "Ok" ya da "Daire"yi seçip videonun üzerinde sürükle (Shift ile
-   tam daire). "Görsel" ile bilgisayardan bir görsel seç, görsel dosyasını pencereye
+   Çizim: üstteki "Ok", "Daire" ya da "Dikdörtgen"i seçip videonun üzerinde sürükle
+   (Shift ile tam daire ya da kare). "Görsel" ile bilgisayardan bir görsel seç, görsel dosyasını pencereye
    sürükle ya da kopyaladığın görseli Ctrl+V ile yapıştır. Görsel seçiliyken altındaki
    çubuktan şeklini (Orijinal, Kare, Daire) ve kırmızı çerçeveyi seç.
-   "Yazı" ile Arial yazı ekle; rengini ve kalınlığını altındaki çubuktan seç,
-   değiştirmek için çift tıkla. Çizimleri sürükleyerek taşı,
+   "Yazı" ile Arial yazı ekle; rengini, kenarlığını, arka planını ve
+   kalınlığını altındaki çubuktan seç, değiştirmek için çift tıkla. Çizimleri sürükleyerek taşı,
    tutamaçlardan boyutlandır, Delete ya da × ile sil. Kaydederken videoya işlenir.
 4. Kesmek için üstteki "Kes" düğmesine bas, sonra film şeridini kullan
    (Kes kapalıyken şerit yalnızca videoda gezmek içindir): kalan bir kısımda sürüklersen

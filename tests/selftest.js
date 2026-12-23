@@ -298,6 +298,9 @@
       const te = document.getElementById('textEdit');
       te.value = 'Merhaba İğde'; te.dispatchEvent(new Event('input')); te.dispatchEvent(new Event('blur'));
       await ok('fotoğrafa yazı eklendi', te.hidden && K.state.annos.length === 2 && K.state.annos[1].text === 'Merhaba İğde');
+      document.querySelector('.abar [data-k="stroke#000000"]').click();
+      document.querySelector('.abar [data-k="box#ffd60a"]').click();
+      await ok('yazıya kenarlık ve arka plan', K.state.annos[1].stroke === '#000000' && K.state.annos[1].box === '#ffd60a');
       document.querySelector('#segScale [data-v="50"]').click();
       await measured(/^600×600/);
       document.getElementById('btnSaveVersion').click();
