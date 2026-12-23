@@ -93,7 +93,7 @@ fn file_from_args(args: &[String]) -> Option<String> {
         .map(|a| std::fs::canonicalize(a).map(|p| simplify(&p)).unwrap_or_else(|_| a.clone()))
 }
 
-/// Sağ tık menüsündeki "Kesit ile küçült": `--kucult=40` → Orta kalite (≈%40 küçük), orijinalin üstüne.
+/// Sağ tık menüsündeki "Kesit ile küçült": `--kucult=40` → Orta kalite (≈%40 küçük).
 fn shrink_from_args(args: &[String]) -> Option<u32> {
     args.iter()
         .skip(1)
@@ -899,10 +899,7 @@ fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
         let key = menu_key(ext);
         txt += &format!("[{key}]\r\n@=\"Kesit ile düzenle\"\r\n\"Icon\"=\"{}\"\r\n\r\n", esc(&icon_val));
         txt += &format!("[{key}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" \"%1\"")));
-        if PHOTO_EXT.contains(ext) {
-            continue; // sağ tıkla küçültme yalnız videoda
-        }
-        // "Kesit ile küçült" alt menüsü: dosyayı seçilen kalitede küçültüp orijinalin üstüne kaydeder
+        // "Kesit ile küçült" alt menüsü: dosyayı seçilen kalitede küçültür (üstüne mi, kopya mı: uygulamadaki ayar)
         let sub = shrink_key(ext);
         txt += &format!("[{sub}]\r\n\"MUIVerb\"=\"Kesit ile küçült\"\r\n\"Icon\"=\"{}\"\r\n\"SubCommands\"=\"\"\r\n\r\n", esc(&icon_val));
         for (i, (p, label)) in SHRINK_STEPS.iter().enumerate() {

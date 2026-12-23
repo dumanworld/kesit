@@ -370,16 +370,15 @@
     const st = await invoke('fs_stat', { path: r.output }).catch(() => null);
     return { ...r, size: st && st.size ? st.size : 0, short: !!(ok && lv.short), kept };
   }
-  // Sağ tık menüsü: tüm video küçültülür ve orijinalin üstüne yazılır.
+  // Sağ tık menüsü: tüm video küçültülür; orijinalin üstüne yazılır ya da (copy) yanına ad_kucuk olarak kaydedilir.
   // Güvenli sıra: önce aynı klasörde geçici dosyaya kodlanır; başarılı ve gerçekten küçükse orijinalle yer değiştirir,
   // orijinal Geri Dönüşüm Kutusu'na gider (yanlışlıkla seçilirse geri alınabilsin). Küçülmediyse orijinale dokunulmaz.
   // MP4/MOV/M4V/MKV aynı uzantıda kalır; diğerleri (AVI, WMV …) küçülürse aynı adla .mp4 olur
   // (zaten sıkıştırılmış olduğu için yeniden kodlanmayan dosya eski biçiminde kalır).
-  async function shrinkInPlace({ input, info, size, level, stop = () => false }) {
+  async function shrinkInPlace({ input, info, size, level, copy = false, stop = () => false }) {
     const ext = P.extname(input).toLowerCase();
     const outExt = ['.mp4', '.mov', '.m4v', '.mkv'].includes(ext) ? ext : '.mp4';
-    const dir = P.dirname(input), base = P.basename(input, P.extname(input));
-    const temp = P.join(dir, `.${base}.kesit-gecici-${Date.now()}${outExt}`);
+    const temp = shrinkTemp(input, outExt);
     const r = await exportLevel({ input, output: temp, info, size, level, segments: [[0, info.duration]], quality: 'precise', inPlace: true });
     if (!r.ok) return r;
     if (r.unchanged) return { ok: true, unchanged: true, output: input, size };
@@ -391,20 +390,31 @@
       await remove(temp);
       return { ok: false, canceled: true };
     }
-    emit('export-progress', { p: 1, label: 'Dosya değiştiriliyor' });
+    return placeShrunk({ input, temp, outExt, size: r.size, copy });
+  }
+  const shrinkTemp = (input, ext) => P.join(P.dirname(input), `.${P.basename(input, P.extname(input))}.kesit-gecici-${Date.now()}${ext}`);
+  // Küçültülmüş geçici dosyayı yerine koyar (video ve fotoğraf). Kopyada orijinale hiç dokunulmaz.
+  async function placeShrunk({ input, temp, outExt, size, copy }) {
+    const dir = P.dirname(input), base = P.basename(input, P.extname(input));
+    emit('export-progress', { p: 1, label: copy ? 'Kopyası kaydediliyor' : 'Dosya değiştiriliyor' });
     try {
-      if (outExt === ext) {
+      if (copy) {
+        const output = await uniquePath(dir, `${base}_kucuk`, outExt);
+        await retry(() => rename(temp, output), 5);
+        return { ok: true, output, size };
+      }
+      if (outExt.toLowerCase() === P.extname(input).toLowerCase()) {
         await replaceOriginal(input, temp);
         const { backupKept } = await commitBackup(); // orijinal Geri Dönüşüm Kutusu'na
-        return { ok: true, output: input, size: r.size, backupKept };
+        return { ok: true, output: input, size, backupKept };
       }
       const output = await uniquePath(dir, base, outExt);
       await retry(() => rename(temp, output), 5);
       let backupKept = null;
       try { await retry(() => trash(input), 5); } catch (_) { backupKept = input; }
-      return { ok: true, output, size: r.size, backupKept };
+      return { ok: true, output, size, backupKept };
     } catch (e) {
-      return { ok: false, error: `${C.friendlyError(errObj(e))} Küçültülen video şurada duruyor: ${temp}` };
+      return { ok: false, error: `${C.friendlyError(errObj(e))} Küçültülen dosya şurada duruyor: ${temp}` };
     }
   }
 
@@ -446,6 +456,39 @@
     } catch (e) {
       await remove(temp);
       return { ok: false, error: photoError(e) };
+    }
+  }
+
+  // Sağ tık menüsü: fotoğraf. Videodaki kurallar geçerli: ≥%2 küçülmediyse orijinale dokunulmaz.
+  async function shrinkPhoto({ input, level, copy = false, stop = () => false }) {
+    const F = window.KesitPhoto;
+    const ext = P.extname(input);
+    let url = null, temp = null;
+    try {
+      const st = await invoke('fs_stat', { path: input });
+      if (!st) throw new Error('Dosya bulunamadı; taşınmış ya da silinmiş olabilir.');
+      const blob = await readBlob(input), before = blob.size;
+      if (F.isAnimated(new Uint8Array(await blob.arrayBuffer()))) return { ok: false, error: 'Hareketli görseller küçültülemiyor.' };
+      url = URL.createObjectURL(blob);
+      const img = new Image();
+      img.src = url;
+      try { await img.decode(); } catch (_) { return { ok: false, error: 'Fotoğraf açılamadı. Dosya bozuk olabilir.' }; }
+      if (stop()) return { ok: false, canceled: true };
+      const src = F.FORMAT[ext.toLowerCase()];
+      const r = await F.encode({ img, blob, src, ext, info: { width: img.naturalWidth, height: img.naturalHeight }, crop: null, scale: 0, level, draw: null, stop });
+      if (stop()) return { ok: false, canceled: true };
+      if (r.kept || r.blob.size >= before * 0.98) {
+        return { ok: true, unchanged: true, output: input, size: before, before, note: src === 'png' && r.format === 'png' ? 'Saydam PNG kalite düşürerek küçülmüyor' : null };
+      }
+      temp = shrinkTemp(input, r.ext);
+      await invoke('fs_write_base64', { path: temp, data: await blobBase64(r.blob) });
+      if (stop()) { await remove(temp); return { ok: false, canceled: true }; }
+      return { ...(await placeShrunk({ input, temp, outExt: r.ext, size: r.blob.size, copy })), before };
+    } catch (e) {
+      if (temp) await remove(temp);
+      return stop() ? { ok: false, canceled: true } : { ok: false, error: photoError(e) };
+    } finally {
+      if (url) URL.revokeObjectURL(url);
     }
   }
 
@@ -608,6 +651,7 @@
 
     exportVideo,
     shrinkInPlace,
+    shrinkPhoto,
     exportLevel,
     resolveLevel,
     sampleBitrate,

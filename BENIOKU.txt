@@ -45,7 +45,14 @@ pencereye sürükle ya da Ctrl+O. (HEIC ve GIF açılmaz.)
 Çizim, görsel ve yazı videodaki gibi eklenir.
 JPG'de çekim tarihi ve konum bilgisi korunur. PNG'nin kalitesi düşürülünce JPG
 olarak yeni dosyaya kaydedilir; saydam PNG yine PNG kalır (onu çözünürlük küçültür).
+Kesit'i açmadan küçültmek için fotoğrafa sağ tıkla > "Kesit ile küçült".
 Kesit hiçbir fotoğrafı WebP olarak kaydetmez: WebP ve AVIF, JPG ya da PNG olur.
+
+SAĞ TIKLA KÜÇÜLTME
+Videoya ya da fotoğrafa sağ tıkla > "Kesit ile küçült" ve kaliteyi seç. Sol üstteki
+menüde "Sağ tıkla küçültme" ile sonucun nereye kaydedileceğini seçersin:
+- Orijinalin üstüne kaydet: eski dosya Geri Dönüşüm Kutusu'na gider.
+- Kopyasını oluştur: aynı klasöre ad_kucuk olarak kaydedilir, orijinal değişmez.
 
 PANOYA KOPYALA
 Kaydet'in solundaki düğme (ya da Ctrl+Shift+C) videonun düzenlenmiş halini panoya

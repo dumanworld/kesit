@@ -2751,6 +2751,14 @@
     ], 20000);
   }
 
+  // ---------- Sağ tıkla küçültme: orijinalin üstüne mi, kopya mı? ----------
+  // Küçültme çubuğu (kucult.js) aynı depolamadan okur
+  const shrinkCopy = () => { try { return localStorage.getItem('kesit.kucult') === 'copy'; } catch (_) { return false; } };
+  function setShrinkCopy(on) {
+    try { localStorage.setItem('kesit.kucult', on ? 'copy' : 'overwrite'); } catch (_) { toast('Ayar kaydedilemedi', 'error'); return; }
+    toast(on ? 'Sağ tıkla küçültünce kopyası oluşturulacak, orijinal değişmeyecek' : 'Sağ tıkla küçültünce orijinalin üstüne kaydedilecek', 'ok');
+  }
+
   // ---------- Uygulama menüsü (sol üst) ----------
   const hasFile = () => !!state.info && !state.exporting;
   const MENU = [
@@ -2797,6 +2805,10 @@
       '-',
       { video: true, label: 'Sonucu önizle', keys: 'P', run: previewResult, on: hasFile },
       ...(api.isWindows ? ['-', { label: 'Klasik sağ tık menüsü', check: () => classicMenu, run: toggleClassicMenu }] : [])
+    ] },
+    { label: 'Sağ tıkla küçültme', items: [
+      { label: 'Orijinalin üstüne kaydet', check: () => !shrinkCopy(), run: () => setShrinkCopy(false), hint: "Eski dosya Geri Dönüşüm Kutusu'na gider" },
+      { label: 'Kopyasını oluştur', check: shrinkCopy, run: () => setShrinkCopy(true), hint: 'Aynı klasöre yeni dosya kaydedilir, orijinal değişmez' }
     ] },
     { label: 'Yardım', items: [
       { label: 'Klavye kısayolları', run: showKeys },

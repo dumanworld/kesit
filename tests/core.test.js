@@ -399,6 +399,9 @@ async function t(name, fn) {
     assert.strictEqual(PH.outFormat('bmp', 'orig', false), 'png');
     assert.strictEqual(PH.outFormat('avif', 'orig', false), 'jpg');
     assert(PH.isPhoto('.JPG') && !PH.isPhoto('.gif') && PH.isHeic('.HEIC'));
+    const an = (s) => PH.isAnimated(Uint8Array.from(Buffer.from(s, 'latin1')));
+    assert(an('RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x02') && !an('RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0\x10') && !an('RIFF\0\0\0\0WEBPVP8 \x0a\0\0\0\x02'));
+    assert(an('\x89PNG\r\n\x1a\n\0\0\0\0IHDRcrc_\0\0\0\x08acTL') && !an('\x89PNG\r\n\x1a\n\0\0\0\0IHDRcrc_\0\0\0\0IDAT'));
     assert(PH.canKeep('jpg') && PH.canKeep('png') && !PH.canKeep('webp') && !PH.canKeep('bmp'));
   });
   await t('fotoğraf: kırpma ve yüzde ile çıktı boyutu', () => {

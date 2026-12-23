@@ -262,7 +262,7 @@
     // --- Menü ve videoyu kapat ---
     K.openAppMenu(false);
     const groups = [...document.querySelectorAll('#appMenu .am-parent')].map((b) => b.textContent.trim());
-    await ok('menü: Dosya, Düzen, Görünüm, Yardım', groups.join(',') === 'Dosya,Düzen,Görünüm,Yardım', groups);
+    await ok('menü: Dosya, Düzen, Görünüm, Sağ tıkla küçültme, Yardım', groups.join(',') === 'Dosya,Düzen,Görünüm,Sağ tıkla küçültme,Yardım', groups);
     document.querySelector('#appMenu .am-parent').click();
     const closeItem = [...document.querySelectorAll('#appMenu .am-sub .mitem')].find((b) => b.textContent.startsWith('Videoyu kapat'));
     await ok('Dosya > Videoyu kapat açık', closeItem && !closeItem.disabled);
@@ -314,6 +314,15 @@
       document.querySelector('#toastActions .toast-primary').click();
       await until(() => toastHas(/Geri alındı/), 15000);
       await ok('fotoğraf geri alındı', K.state.info.width === 1600 && (await invoke('fs_stat', { path: work('foto.jpg') })).size === size0);
+      const fs1 = async (n) => { const s = await invoke('fs_stat', { path: work(n) }); return s ? s.size : 0; };
+      const sc = await api.shrinkPhoto({ input: work('foto.jpg'), level: 'medium', copy: true });
+      await ok('sağ tıkla küçültme: kopya', sc.ok && /foto_kucuk\.jpg$/.test(sc.output) && (await fs1('foto_kucuk.jpg')) < size0 * 0.8 && (await fs1('foto.jpg')) === size0, sc);
+      const so = await api.shrinkPhoto({ input: work('foto_kucuk.jpg'), level: 'vlow' });
+      await ok('sağ tıkla küçültme: üstüne', so.ok && /foto_kucuk\.jpg$/.test(so.output) && so.size < sc.size && (await fs1('foto_kucuk.jpg')) === so.size, so);
+      const pi = await api.probe(media('land.mp4')), vi = work('kucult.mp4');
+      await invoke('fs_copy', { from: media('land.mp4'), to: vi });
+      const vs = await api.shrinkInPlace({ input: vi, info: pi.info, size: pi.size, level: 'low', copy: true });
+      await ok('sağ tıkla küçültme: video kopyası', vs.ok && (vs.unchanged || /kucult_kucuk\.mp4$/.test(vs.output)) && (await fs1('kucult.mp4')) === pi.size, vs);
       await K.closeFile();
       await ok('fotoğraf kapandı', !K.state.info && K.state.kind === 'video');
     }

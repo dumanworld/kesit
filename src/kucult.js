@@ -1,6 +1,7 @@
 'use strict';
 // Sağ tık "Kesit ile küçült": ana pencere açılmadan çalışan küçük ilerleme çubuğu.
-// Dosyalar Rust kuyruğundan (take_shrink) alınır, sırayla küçültülüp orijinalin üstüne yazılır.
+// Dosyalar Rust kuyruğundan (take_shrink) alınır, sırayla küçültülür. Orijinalin üstüne mi yazılacağı,
+// kopyasının mı oluşturulacağı ana penceredeki ayardan gelir (localStorage kesit.kucult).
 // Pencere odağı almaz; iş bitince kendini kapatır (shrink_done).
 (() => {
   const api = window.kesit;
@@ -55,11 +56,16 @@
   async function shrinkOne({ path, level }, n, total) {
     const name = baseName(path) + (total > 1 ? ` (${n}/${total})` : '');
     show({ title: `Küçültülüyor: ${LEVELS[level]} kalite`, name, note: 'Hazırlanıyor', p: null });
+    // Ayar her dosyada yeniden okunur: çubuk açıkken değişirse sıradaki dosyada geçerli olur
+    let copy = false;
+    try { copy = localStorage.getItem('kesit.kucult') === 'copy'; } catch (_) { /* depolama yok */ }
+    const stop = () => canceled;
     try {
+      if (window.KesitPhoto.isPhoto((/\.[^.\\/]+$/.exec(path) || [''])[0])) return await api.shrinkPhoto({ input: path, level, copy, stop });
       const probe = await api.probe(path);
       if (!probe.ok) return { ok: false, error: probe.error };
       if (canceled) return { ok: false, canceled: true };
-      const r = await api.shrinkInPlace({ input: path, info: probe.info, size: probe.size, level, stop: () => canceled });
+      const r = await api.shrinkInPlace({ input: path, info: probe.info, size: probe.size, level, copy, stop });
       return { ...r, before: probe.size };
     } catch (e) {
       return { ok: false, error: String((e && e.message) || e) };
@@ -91,7 +97,7 @@
           if (!r.ok) {
             show({ title: 'Küçültülemedi', name, note: r.error || 'Bilinmeyen bir hata oluştu.', error: true });
           } else if (r.unchanged) {
-            show({ title: 'Zaten küçük', name, note: 'Daha fazla küçülmedi, dosyaya dokunulmadı', p: 1 });
+            show({ title: 'Zaten küçük', name, note: r.note || 'Daha fazla küçülmedi, dosyaya dokunulmadı', p: 1 });
           } else {
             const extra = r.backupKept ? ' · Eski dosya Geri Dönüşüm Kutusu\'na gönderilemedi, yanında duruyor' : '';
             show({ title: 'Küçültüldü', name, note: `${fmtBytes(r.before)} → ${fmtBytes(r.size)}${extra}`, p: 1 });

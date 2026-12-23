@@ -97,6 +97,21 @@
     return out;
   }
 
+  // Hareketli PNG, WebP ya da AVIF: tuval yalnız ilk kareyi görür, yeniden kodlanırsa hareket kaybolur
+  function isAnimated(u8) {
+    const tag = (i) => String.fromCharCode(...u8.subarray(i, i + 4));
+    if (tag(0) === 'RIFF' && tag(8) === 'WEBP') return tag(12) === 'VP8X' && !!(u8[20] & 2);
+    if (tag(4) === 'ftyp') return tag(8) === 'avis';
+    if (tag(1).slice(0, 3) !== 'PNG') return false;
+    for (let i = 8; i + 8 <= u8.length;) {
+      const t = tag(i + 4);
+      if (t === 'acTL') return true;
+      if (t === 'IDAT') return false;
+      i += 12 + (((u8[i] << 24) | (u8[i + 1] << 16) | (u8[i + 2] << 8) | u8[i + 3]) >>> 0);
+    }
+    return false;
+  }
+
   // ---- Tuvalle kodlama (yalnız tarayıcı) ----
   const toBlob = (cv, fmt, q) => new Promise((res, rej) => cv.toBlob((b) => {
     if (b && b.type === MIME[fmt]) res(b); else rej(new Error('Fotoğraf bu biçimde kaydedilemedi.'));
@@ -148,5 +163,5 @@
     return { blob, ext: format === o.src ? o.ext : `.${format}`, format, w, h, kept: false };
   }
 
-  return { FORMAT, MIME, LEVELS, isPhoto, isHeic, outFormat, canKeep, dims, pickQuality, readExif, fixExif, insertExif, encode };
+  return { FORMAT, MIME, LEVELS, isPhoto, isHeic, outFormat, canKeep, dims, pickQuality, readExif, fixExif, insertExif, isAnimated, encode };
 });
