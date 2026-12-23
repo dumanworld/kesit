@@ -6,7 +6,8 @@
   else root.KesitPhoto = factory(root.KesitGeometry);
 })(typeof self !== 'undefined' ? self : this, function (G) {
   const FORMAT = { '.jpg': 'jpg', '.jpeg': 'jpg', '.jfif': 'jpg', '.png': 'png', '.webp': 'webp', '.bmp': 'bmp', '.avif': 'avif' };
-  const MIME = { jpg: 'image/jpeg', png: 'image/png' }; // yazılan biçimler. WebP açılır ama hiç WebP kaydedilmez
+  // WebP ve BMP yalnız "uzantısını değiştir" ile istenirse yazılır (encode'da format); kaydetme ve küçültme hep JPG ya da PNG verir
+  const MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', bmp: 'image/bmp' };
   const isPhoto = (ext) => !!FORMAT[String(ext).toLowerCase()];
   const isHeic = (ext) => /^\.(heic|heif)$/i.test(ext);
 
@@ -15,7 +16,7 @@
   // Kalan boyut / SSIM: JPG 90 → %76/0,983 · 88 → %62/0,979 · 78 → %43/0,968 · 40 → %21/0,940.
   // orig: kırpma, çizim ya da küçültme için yeniden kodlanırken görünür kayıp olmasın, dosya da boşuna şişmesin.
   const LEVELS = {
-    orig: { ratio: 1, jpg: [90, 95] },
+    orig: { ratio: 1, jpg: [90, 95], webp: [92, 97] },
     high: { ratio: 0.8, jpg: [88, 92] },
     medium: { ratio: 0.6, jpg: [80, 88] },
     low: { ratio: 0.4, jpg: [70, 80] },
@@ -29,7 +30,7 @@
     if (alpha) return 'png';
     return level === 'orig' && (src === 'png' || src === 'bmp') ? 'png' : 'jpg';
   }
-  const canKeep = (src) => !!MIME[src]; // orijinal dosya olduğu gibi çıktı olabilir mi
+  const canKeep = (src) => src === 'jpg' || src === 'png'; // orijinal dosya olduğu gibi çıktı olabilir mi
 
   // Kırpma (piksel) ve çıktı boyutu. scale: yüzde (75, 50, 25; 0 = orijinal)
   function dims(info, crop, scale) {
@@ -112,6 +113,20 @@
     return false;
   }
 
+  // 24 bit BMP (tarayıcı BMP yazamaz). rgba: tuvaldeki pikseller, saydamlık önceden beyaza oturtulmuş olmalı
+  function bmpBytes(rgba, w, h) {
+    const row = (w * 3 + 3) & ~3, out = new Uint8Array(54 + row * h), d = new DataView(out.buffer);
+    out[0] = 0x42; out[1] = 0x4d;
+    d.setUint32(2, out.length, true); d.setUint32(10, 54, true); d.setUint32(14, 40, true);
+    d.setInt32(18, w, true); d.setInt32(22, h, true); d.setUint16(26, 1, true); d.setUint16(28, 24, true);
+    d.setUint32(34, row * h, true);
+    for (let y = 0; y < h; y++) { // satırlar alttan yukarı, renkler BGR
+      let s = y * w * 4, t = 54 + (h - 1 - y) * row;
+      for (let x = 0; x < w; x++, s += 4, t += 3) { out[t] = rgba[s + 2]; out[t + 1] = rgba[s + 1]; out[t + 2] = rgba[s]; }
+    }
+    return out;
+  }
+
   // ---- Tuvalle kodlama (yalnız tarayıcı) ----
   const toBlob = (cv, fmt, q) => new Promise((res, rej) => cv.toBlob((b) => {
     if (b && b.type === MIME[fmt]) res(b); else rej(new Error('Fotoğraf bu biçimde kaydedilemedi.'));
@@ -139,12 +154,13 @@
     if (o.draw) o.draw(ctx);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     const format = o.format || outFormat(o.src, o.level, o.src !== 'jpg' && hasAlpha(ctx, w, h));
-    if (format === 'jpg' && o.src !== 'jpg') { // JPG saydamlık taşımaz: siyah yerine beyaz zemin
+    if (format === 'bmp' || (format === 'jpg' && o.src !== 'jpg')) { // JPG ve BMP saydamlık taşımaz: siyah yerine beyaz zemin
       ctx.globalCompositeOperation = 'destination-over';
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h);
     }
     let blob;
     if (format === 'png') blob = await toBlob(cv, 'png');
+    else if (format === 'bmp') blob = new Blob([bmpBytes(ctx.getImageData(0, 0, w, h).data, w, h)], { type: MIME.bmp });
     else {
       const L = LEVELS[o.level] || LEVELS.orig;
       const target = o.blob.size * ((w * h) / (o.info.width * o.info.height)) * L.ratio;
@@ -163,5 +179,5 @@
     return { blob, ext: format === o.src ? o.ext : `.${format}`, format, w, h, kept: false };
   }
 
-  return { FORMAT, MIME, LEVELS, isPhoto, isHeic, outFormat, canKeep, dims, pickQuality, readExif, fixExif, insertExif, isAnimated, encode };
+  return { FORMAT, MIME, LEVELS, isPhoto, isHeic, outFormat, canKeep, dims, pickQuality, readExif, fixExif, insertExif, isAnimated, bmpBytes, encode };
 });

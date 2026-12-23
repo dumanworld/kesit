@@ -1,5 +1,5 @@
 'use strict';
-// Sağ tık "Kesit ile küçült": ana pencere açılmadan çalışan küçük ilerleme çubuğu.
+// Sağ tık "Kesit ile küçült" ve "Kesit ile uzantısını değiştir": ana pencere açılmadan çalışan küçük ilerleme çubuğu.
 // Dosyalar Rust kuyruğundan (take_shrink) alınır, sırayla küçültülür. Orijinalin üstüne mi yazılacağı,
 // kopyasının mı oluşturulacağı ana penceredeki ayardan gelir (localStorage kesit.kucult).
 // Pencere odağı almaz; iş bitince kendini kapatır (shrink_done).
@@ -46,22 +46,23 @@
     show({ note: how, p: label === 'Kalite ayarlanıyor' ? null : p });
   });
 
-  const addAll = (list) => { for (const x of list || []) queue.push({ path: x.path, level: levelOf(x.percent || 40) }); };
+  const addAll = (list) => { for (const x of list || []) queue.push({ path: x.path, level: levelOf(x.percent || 40), format: x.format || null }); };
   // Yeni dosyaları kuyruğa alır; iş sürüyorsa (son bekleme dahil) o döngü bunları da işler.
   async function take() {
     addAll(await invoke('take_shrink').catch(() => []));
     if (!running) run();
   }
 
-  async function shrinkOne({ path, level }, n, total) {
+  async function shrinkOne({ path, level, format }, n, total) {
     const name = baseName(path) + (total > 1 ? ` (${n}/${total})` : '');
-    show({ title: `Küçültülüyor: ${LEVELS[level]} kalite`, name, note: 'Hazırlanıyor', p: null });
+    show({ title: format ? `${format === 'webp' ? 'WebP' : format.toUpperCase()} yapılıyor` : `Küçültülüyor: ${LEVELS[level]} kalite`, name, note: 'Hazırlanıyor', p: null });
     // Ayar her dosyada yeniden okunur: çubuk açıkken değişirse sıradaki dosyada geçerli olur
     let copy = false;
     try { copy = localStorage.getItem('kesit.kucult') === 'copy'; } catch (_) { /* depolama yok */ }
     const stop = () => canceled;
     try {
-      if (window.KesitPhoto.isPhoto((/\.[^.\\/]+$/.exec(path) || [''])[0])) return await api.shrinkPhoto({ input: path, level, copy, stop });
+      if (window.KesitPhoto.isPhoto((/\.[^.\\/]+$/.exec(path) || [''])[0])) return await api.shrinkPhoto({ input: path, level, format, copy, stop });
+      if (format) return { ok: false, error: 'Yalnız fotoğrafların uzantısı değiştirilebiliyor.' };
       const probe = await api.probe(path);
       if (!probe.ok) return { ok: false, error: probe.error };
       if (canceled) return { ok: false, canceled: true };
@@ -95,12 +96,12 @@
           const name = baseName(r.output || job.path);
           lastError = !r.ok;
           if (!r.ok) {
-            show({ title: 'Küçültülemedi', name, note: r.error || 'Bilinmeyen bir hata oluştu.', error: true });
+            show({ title: job.format ? 'Uzantı değiştirilemedi' : 'Küçültülemedi', name, note: r.error || 'Bilinmeyen bir hata oluştu.', error: true });
           } else if (r.unchanged) {
-            show({ title: 'Zaten küçük', name, note: r.note || 'Daha fazla küçülmedi, dosyaya dokunulmadı', p: 1 });
+            show({ title: job.format ? 'Değişiklik yok' : 'Zaten küçük', name, note: r.note || 'Daha fazla küçülmedi, dosyaya dokunulmadı', p: 1 });
           } else {
             const extra = r.backupKept ? ' · Eski dosya Geri Dönüşüm Kutusu\'na gönderilemedi, yanında duruyor' : '';
-            show({ title: 'Küçültüldü', name, note: `${fmtBytes(r.before)} → ${fmtBytes(r.size)}${extra}`, p: 1 });
+            show({ title: job.format ? 'Uzantı değiştirildi' : 'Küçültüldü', name, note: `${fmtBytes(r.before)} → ${fmtBytes(r.size)}${extra}`, p: 1 });
           }
           if (queue.length) await sleep(lastError ? 4000 : 1200);
         }

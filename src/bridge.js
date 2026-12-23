@@ -394,12 +394,12 @@
   }
   const shrinkTemp = (input, ext) => P.join(P.dirname(input), `.${P.basename(input, P.extname(input))}.kesit-gecici-${Date.now()}${ext}`);
   // Küçültülmüş geçici dosyayı yerine koyar (video ve fotoğraf). Kopyada orijinale hiç dokunulmaz.
-  async function placeShrunk({ input, temp, outExt, size, copy }) {
+  async function placeShrunk({ input, temp, outExt, size, copy, suffix = '_kucuk' }) {
     const dir = P.dirname(input), base = P.basename(input, P.extname(input));
     emit('export-progress', { p: 1, label: copy ? 'Kopyası kaydediliyor' : 'Dosya değiştiriliyor' });
     try {
       if (copy) {
-        const output = await uniquePath(dir, `${base}_kucuk`, outExt);
+        const output = await uniquePath(dir, base + suffix, outExt);
         await retry(() => rename(temp, output), 5);
         return { ok: true, output, size };
       }
@@ -414,7 +414,7 @@
       try { await retry(() => trash(input), 5); } catch (_) { backupKept = input; }
       return { ok: true, output, size, backupKept };
     } catch (e) {
-      return { ok: false, error: `${C.friendlyError(errObj(e))} Küçültülen dosya şurada duruyor: ${temp}` };
+      return { ok: false, error: `${C.friendlyError(errObj(e))} Yeni dosya şurada duruyor: ${temp}` };
     }
   }
 
@@ -460,7 +460,8 @@
   }
 
   // Sağ tık menüsü: fotoğraf. Videodaki kurallar geçerli: ≥%2 küçülmediyse orijinale dokunulmaz.
-  async function shrinkPhoto({ input, level, copy = false, stop = () => false }) {
+  // format ('jpg' | 'png' | 'webp' | 'bmp') verilirse küçültmek yerine uzantısını değiştirir; kopya aynı adla, yeni uzantıyla kaydedilir.
+  async function shrinkPhoto({ input, level, format = null, copy = false, stop = () => false }) {
     const F = window.KesitPhoto;
     const ext = P.extname(input);
     let url = null, temp = null;
@@ -468,22 +469,23 @@
       const st = await invoke('fs_stat', { path: input });
       if (!st) throw new Error('Dosya bulunamadı; taşınmış ya da silinmiş olabilir.');
       const blob = await readBlob(input), before = blob.size;
-      if (F.isAnimated(new Uint8Array(await blob.arrayBuffer()))) return { ok: false, error: 'Hareketli görseller küçültülemiyor.' };
+      if (F.isAnimated(new Uint8Array(await blob.arrayBuffer()))) return { ok: false, error: format ? 'Hareketli görsellerin uzantısı değiştirilemiyor.' : 'Hareketli görseller küçültülemiyor.' };
       url = URL.createObjectURL(blob);
       const img = new Image();
       img.src = url;
       try { await img.decode(); } catch (_) { return { ok: false, error: 'Fotoğraf açılamadı. Dosya bozuk olabilir.' }; }
       if (stop()) return { ok: false, canceled: true };
       const src = F.FORMAT[ext.toLowerCase()];
-      const r = await F.encode({ img, blob, src, ext, info: { width: img.naturalWidth, height: img.naturalHeight }, crop: null, scale: 0, level, draw: null, stop });
+      if (format && src === format) return { ok: true, unchanged: true, output: input, size: before, before, note: `Zaten ${format.toUpperCase()}` };
+      const r = await F.encode({ img, blob, src, ext, info: { width: img.naturalWidth, height: img.naturalHeight }, crop: null, scale: 0, level: format ? 'orig' : level, format, draw: null, stop });
       if (stop()) return { ok: false, canceled: true };
-      if (r.kept || r.blob.size >= before * 0.98) {
+      if (!format && (r.kept || r.blob.size >= before * 0.98)) {
         return { ok: true, unchanged: true, output: input, size: before, before, note: src === 'png' && r.format === 'png' ? 'Saydam PNG kalite düşürerek küçülmüyor' : null };
       }
       temp = shrinkTemp(input, r.ext);
       await invoke('fs_write_base64', { path: temp, data: await blobBase64(r.blob) });
       if (stop()) { await remove(temp); return { ok: false, canceled: true }; }
-      return { ...(await placeShrunk({ input, temp, outExt: r.ext, size: r.blob.size, copy })), before };
+      return { ...(await placeShrunk({ input, temp, outExt: r.ext, size: r.blob.size, copy, suffix: format ? '' : undefined })), before };
     } catch (e) {
       if (temp) await remove(temp);
       return stop() ? { ok: false, canceled: true } : { ok: false, error: photoError(e) };

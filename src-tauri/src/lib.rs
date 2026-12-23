@@ -102,6 +102,15 @@ fn shrink_from_args(args: &[String]) -> Option<u32> {
         .filter(|p| (1..=95).contains(p))
 }
 
+/// Sağ tık menüsündeki "Kesit ile uzantısını değiştir": `--uzanti=webp` (yalnız fotoğraf)
+fn convert_from_args(args: &[String]) -> Option<String> {
+    args.iter()
+        .skip(1)
+        .find_map(|a| a.strip_prefix("--uzanti="))
+        .filter(|f| matches!(*f, "jpg" | "png" | "webp" | "bmp"))
+        .map(str::to_string)
+}
+
 /// Windows'ta canonicalize'ın eklediği \\?\ önekini kaldırır.
 fn simplify(p: &Path) -> String {
     let s = p.to_string_lossy().to_string();
@@ -437,6 +446,7 @@ async fn clipboard_copy_file(path: String) -> Result<(), String> {
 struct PendingFile {
     path: String,
     percent: Option<u32>,
+    format: Option<String>,
 }
 static PENDING: Mutex<Vec<PendingFile>> = Mutex::new(Vec::new());
 /// Sağ tık "Kesit ile küçült" ile gelen dosyalar: ana pencere açılmaz, küçük ilerleme çubuğu işler.
@@ -510,19 +520,14 @@ fn open_shrink_bar(app: &AppHandle) {
     let _ = b.build();
 }
 
-/// Gezgin'den gelen dosyayı uygun kuyruğa koyar: küçült → çubuk, değilse → ana pencere.
+/// Gezgin'den gelen dosyayı uygun kuyruğa koyar: küçült ya da uzantı değiştir → çubuk, değilse → ana pencere.
 fn queue_from_args(args: &[String]) -> Option<bool> {
     let f = file_from_args(args)?;
-    match shrink_from_args(args) {
-        Some(p) => {
-            SHRINK.lock().unwrap().push(PendingFile { path: f, percent: Some(p) });
-            Some(true)
-        }
-        None => {
-            PENDING.lock().unwrap().push(PendingFile { path: f, percent: None });
-            Some(false)
-        }
-    }
+    let (percent, format) = (shrink_from_args(args), convert_from_args(args));
+    let quiet = percent.is_some() || format.is_some();
+    let queue = if quiet { &SHRINK } else { &PENDING };
+    queue.lock().unwrap().push(PendingFile { path: f, percent, format });
+    Some(quiet)
 }
 
 #[tauri::command]
@@ -762,6 +767,11 @@ fn shrink_key(ext: &str) -> String {
 }
 
 #[cfg(windows)]
+fn convert_key(ext: &str) -> String {
+    format!(r"HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.{ext}\shell\KesitUzanti")
+}
+
+#[cfg(windows)]
 const APP_ICON_ICO: &[u8] = include_bytes!("../icons/icon.ico");
 
 #[cfg(windows)]
@@ -906,6 +916,19 @@ fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
             txt += &format!("[{sub}\\shell\\{i}]\r\n\"MUIVerb\"=\"{label}\"\r\n\r\n");
             txt += &format!("[{sub}\\shell\\{i}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" --kucult={p} \"%1\"")));
         }
+        if !PHOTO_EXT.contains(ext) {
+            continue;
+        }
+        // "Kesit ile uzantısını değiştir" alt menüsü: fotoğrafı başka biçime çevirir (kendi biçimi listede yok)
+        let conv = convert_key(ext);
+        txt += &format!("[{conv}]\r\n\"MUIVerb\"=\"Kesit ile uzantısını değiştir\"\r\n\"Icon\"=\"{}\"\r\n\"SubCommands\"=\"\"\r\n\r\n", esc(&icon_val));
+        for (i, (f, label)) in [("jpg", "JPG"), ("png", "PNG"), ("webp", "WebP"), ("bmp", "BMP")].iter().enumerate() {
+            if f == ext || (*f == "jpg" && matches!(*ext, "jpeg" | "jfif")) {
+                continue;
+            }
+            txt += &format!("[{conv}\\shell\\{i}]\r\n\"MUIVerb\"=\"{label}\"\r\n\r\n");
+            txt += &format!("[{conv}\\shell\\{i}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" --uzanti={f} \"%1\"")));
+        }
     }
     let file = temp_root.join("sag-tik.reg");
     let mut bytes = vec![0xFF, 0xFE];
@@ -925,7 +948,7 @@ fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
 #[cfg(windows)]
 fn unregister_context_menu() {
     for ext in VIDEO_EXT.iter().chain(PHOTO_EXT) {
-        for k in [menu_key(ext), shrink_key(ext)] {
+        for k in [menu_key(ext), shrink_key(ext), convert_key(ext)] {
             let key = k.replacen("HKEY_CURRENT_USER", "HKCU", 1);
             let _ = hidden_command("reg").args(["delete", key.as_str(), "/f"]).status();
         }

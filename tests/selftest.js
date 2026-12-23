@@ -262,7 +262,7 @@
     // --- Menü ve videoyu kapat ---
     K.openAppMenu(false);
     const groups = [...document.querySelectorAll('#appMenu .am-parent')].map((b) => b.textContent.trim());
-    await ok('menü: Dosya, Düzen, Görünüm, Sağ tıkla küçültme, Yardım', groups.join(',') === 'Dosya,Düzen,Görünüm,Sağ tıkla küçültme,Yardım', groups);
+    await ok('menü: Dosya, Düzen, Görünüm, Sağ tık menüsü, Yardım', groups.join(',') === 'Dosya,Düzen,Görünüm,Sağ tık menüsü,Yardım', groups);
     document.querySelector('#appMenu .am-parent').click();
     const closeItem = [...document.querySelectorAll('#appMenu .am-sub .mitem')].find((b) => b.textContent.startsWith('Videoyu kapat'));
     await ok('Dosya > Videoyu kapat açık', closeItem && !closeItem.disabled);
@@ -319,6 +319,10 @@
       await ok('sağ tıkla küçültme: kopya', sc.ok && /foto_kucuk\.jpg$/.test(sc.output) && (await fs1('foto_kucuk.jpg')) < size0 * 0.8 && (await fs1('foto.jpg')) === size0, sc);
       const so = await api.shrinkPhoto({ input: work('foto_kucuk.jpg'), level: 'vlow' });
       await ok('sağ tıkla küçültme: üstüne', so.ok && /foto_kucuk\.jpg$/.test(so.output) && so.size < sc.size && (await fs1('foto_kucuk.jpg')) === so.size, so);
+      const cp = await api.shrinkPhoto({ input: work('foto_kucuk.jpg'), format: 'png', copy: true });
+      const cb = await api.openPhoto(work('foto_kucuk.png'));
+      const sig = cb.ok ? [...new Uint8Array(await cb.blob.slice(0, 4).arrayBuffer())].join() : '';
+      await ok('sağ tıkla uzantı değiştirme: JPG → PNG', cp.ok && /foto_kucuk\.png$/.test(cp.output) && sig === '137,80,78,71' && (await fs1('foto_kucuk.jpg')) === so.size, cp);
       const pi = await api.probe(media('land.mp4')), vi = work('kucult.mp4');
       await invoke('fs_copy', { from: media('land.mp4'), to: vi });
       const vs = await api.shrinkInPlace({ input: vi, info: pi.info, size: pi.size, level: 'low', copy: true });
