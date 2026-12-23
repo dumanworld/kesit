@@ -408,6 +408,47 @@
     }
   }
 
+  // ---- Fotoğraf ----
+  const blobBase64 = (blob) => new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onload = () => res(String(fr.result).split(',')[1] || '');
+    fr.onerror = () => rej(new Error('Fotoğraf okunamadı.'));
+    fr.readAsDataURL(blob);
+  });
+  const readBlob = async (p) => {
+    const r = await fetch(fileUrl(p), { cache: 'no-store' });
+    if (!r.ok) throw new Error('Görsel okunamadı');
+    return r.blob();
+  };
+  const photoError = (e) => {
+    const msg = C.friendlyError(errObj(e));
+    return /^Video işlenemedi/.test(msg) ? `Fotoğraf dosyası okunamadı ya da yazılamadı. (Ayrıntı: ${String(errObj(e).message).slice(0, 140)})` : msg;
+  };
+  async function openPhoto(file) {
+    try {
+      const st = await invoke('fs_stat', { path: file });
+      if (!st) throw new Error('Dosya bulunamadı; taşınmış ya da silinmiş olabilir.');
+      return { ok: true, file, name: P.basename(file), blob: await readBlob(file) };
+    } catch (e) {
+      return { ok: false, error: photoError(e) };
+    }
+  }
+  // Önce aynı klasörde gizli geçici dosyaya yazılır, sonra yerine konur: yarım kalan yazma hiçbir dosyayı bozmaz.
+  async function savePhoto({ blob, input, output, overwrite }) {
+    if (!overwrite && P.same(output, input)) return { ok: false, error: 'Farklı kaydette kaynak dosya seçilemez. Üzerine yazmak için Orijinalin üstüne kaydet\'i kullan.' };
+    const target = overwrite ? input : output;
+    const temp = P.join(P.dirname(target), `.${P.basename(target, P.extname(target))}.kesit-gecici-${Date.now()}${P.extname(target)}`);
+    try {
+      await invoke('fs_write_base64', { path: temp, data: await blobBase64(blob) });
+      if (overwrite) await replaceOriginal(input, temp);
+      else await retry(() => rename(temp, output), 5);
+      return { ok: true, output: target };
+    } catch (e) {
+      await remove(temp);
+      return { ok: false, error: photoError(e) };
+    }
+  }
+
   // ---- Yakınlaştırma ----
   const ZOOM_MIN = 0.8, ZOOM_MAX = 1.5;
   let settings = {};
@@ -456,7 +497,7 @@
   // ---- Sürükle bırak (dosya yolu yalnızca yerel olaydan gelir) ----
   T.event.listen('tauri://drag-enter', () => document.body.classList.add('dragging'));
   T.event.listen('tauri://drag-leave', () => document.body.classList.remove('dragging'));
-  const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp']);
+  const IMAGE_EXT = new Set(['.png', '.jpg', '.jpeg', '.jfif', '.webp', '.gif', '.bmp', '.avif']);
   T.event.listen('tauri://drag-drop', (e) => {
     document.body.classList.remove('dragging');
     const p = ((e.payload && e.payload.paths) || [])[0];
@@ -544,14 +585,16 @@
     },
     cancelProxy: async () => { proxyToken++; await kill(proxyJob); },
 
+    openPhoto,
+    savePhoto,
     saveDialog: async ({ input, suffix, ext, kind }) => {
       const dir = P.dirname(input);
       const base = P.basename(input, P.extname(input)) + suffix;
       const png = kind === 'png';
       let p = await invoke('pick_save', {
-        title: png ? 'Kareyi kaydet' : 'Videoyu dışa aktar',
+        title: png ? 'Kareyi kaydet' : kind === 'photo' ? 'Fotoğrafı kaydet' : 'Videoyu dışa aktar',
         defaultPath: await uniquePath(dir, base, ext),
-        filterName: png ? 'PNG görseli' : 'Video',
+        filterName: png ? 'PNG görseli' : kind === 'photo' ? 'Fotoğraf' : 'Video',
         ext
       });
       if (!p) return null;
@@ -595,11 +638,7 @@
     onOpenImage: on('open-image'),
     onBeforeClose: (fn) => { beforeClose = fn; },
     pickImage: () => invoke('pick_image'),
-    readImage: async (p) => {
-      const r = await fetch(fileUrl(p));
-      if (!r.ok) throw new Error('Görsel okunamadı');
-      return r.blob();
-    },
+    readImage: readBlob,
     clipboardTarget: ({ input, ext }) => invoke('clipboard_target', { name: P.basename(input, P.extname(input)) + '_kesit' + ext }),
     copyFileToClipboard: (path) => invoke('clipboard_copy_file', { path }).then(() => ({ ok: true }), (e) => ({ ok: false, error: String(e) })),
     fileSize: async (path) => { const st = await invoke('fs_stat', { path }); return st ? st.size : 0; },

@@ -1,4 +1,4 @@
-Kesit - hızlı video kesme ve kırpma
+Kesit - hızlı video kesme ve kırpma, fotoğraf kırpma ve küçültme
 
 İki seçenek var:
 - Kesit-kurulum.exe: yönetici izni istemeden kurar, Başlat menüsüne ekler.
@@ -10,7 +10,7 @@ Windows 10 ve 11'de hazır gelen Microsoft Edge WebView2'yi kullanır.
 
 NASIL KULLANILIR
 1. Videoya sağ tıkla > "Kesit ile düzenle". Ya da videoyu pencereye sürükle
-   veya "Video aç" (Ctrl+O). Windows 11'de seçenek "Diğer seçenekleri göster"
+   veya "Dosya aç" (Ctrl+O). Windows 11'de seçenek "Diğer seçenekleri göster"
    altındadır (ya da Shift + sağ tık).
 2. Başlangıç ve bitişi işaretle: I ve O tuşları ya da zaman çizelgesindeki
    altın renkli tutamaçlar. Süreyi kutulara elle de yazabilirsin (ör. 0:12,5).
@@ -34,6 +34,17 @@ NASIL KULLANILIR
    kendin seçmek için Farklı kaydet (Ctrl+Shift+S).
    Kaydetmeden başka bir video açarsan ya da pencereyi kapatırsan Kesit sorar.
 
+FOTOĞRAF
+JPG, PNG, WebP, BMP ve AVIF fotoğraflar da açılır: sağ tıkla > "Kesit ile düzenle",
+pencereye sürükle ya da Ctrl+O. (HEIC ve GIF açılmaz.)
+- Kırpma: videodaki gibi, kenarlardan sürükle ya da "Kırp" ile oran seç.
+- Boyut küçültme: Kaydet'in yanındaki ok. "Kalite" dosyayı küçültür, "Çözünürlük"
+  fotoğrafın enini ve boyunu düşürür. Altta kaydedilecek dosyanın boyutu yazar.
+- Görsel ekleme: sağ üstteki "Görsel", sürükle bırak ya da Ctrl+V. Kendi oranında
+  eklenir, saydam PNG saydam kalır. Sürükleyerek taşı, köşelerden boyutlandır.
+JPG'de çekim tarihi ve konum bilgisi korunur. PNG küçültülünce JPG (saydamsa WebP)
+olarak yeni dosyaya kaydedilir.
+
 PANOYA KOPYALA
 Kaydet'in solundaki düğme (ya da Ctrl+Shift+C) videonun düzenlenmiş halini panoya
 dosya olarak koyar; WhatsApp, Discord ya da bir klasöre Ctrl+V ile yapıştırırsın.
@@ -56,7 +67,7 @@ Shift + ok       1 saniye
 Home / End       başa / sona git
 P                sonucu önizle
 Ctrl+Z / Ctrl+Y  geri al / yinele
-Ctrl+O / Ctrl+W  video aç / kapat
+Ctrl+O / Ctrl+W  dosya aç / kapat
 Ctrl+S           kaydet (aynı klasöre yeni dosya, orijinal değişmez)
 Ctrl+Alt+S       orijinalin üstüne kaydet (hemen ardından geri alınabilir)
 Ctrl+Shift+S     farklı kaydet

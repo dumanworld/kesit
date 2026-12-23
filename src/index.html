@@ -47,24 +47,24 @@
         <button type="button" class="iconbtn cropview" id="btnCropView" aria-pressed="false" disabled aria-label="Yalnız kırpılan alanı göster" title="Yalnız kırpılan alanı göster: kırpılan kısım önizlemeyi doldurur">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 7.5V3h4.5M12.5 3H17v4.5M17 12.5V17h-4.5M7.5 17H3v-4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <button id="btnMute" class="iconbtn" type="button" aria-pressed="false" aria-label="Ses açık" title="Ses açık: tıkla, kaydederken ses kaldırılsın" disabled>
+        <button id="btnMute" class="iconbtn for-video" type="button" aria-pressed="false" aria-label="Ses açık" title="Ses açık: tıkla, kaydederken ses kaldırılsın" disabled>
           <svg class="i-on" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7.5h2.8L10 4.5v11l-3.7-3H3.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 7.3a3.6 3.6 0 0 1 0 5.4M15.2 5.2a6.6 6.6 0 0 1 0 9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           <svg class="i-off" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7.5h2.8L10 4.5v11l-3.7-3H3.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 8l4 4M17 8l-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
         </button>
-        <div class="speed-wrap">
+        <div class="speed-wrap for-video">
           <button type="button" class="iconbtn speedbtn" id="btnSpeed" aria-haspopup="true" aria-expanded="false" aria-controls="speedMenu" title="Hız: önizlemede ve kaydedilen videoda" disabled><span id="speedLabel">1×</span></button>
           <div class="ratiomenu speedmenu" id="speedMenu" role="radiogroup" aria-label="Hız" hidden><button type="button" role="radio" class="spd" data-v="0.25" aria-checked="false">0,25×</button><button type="button" role="radio" class="spd" data-v="0.5" aria-checked="false">0,5×</button><button type="button" role="radio" class="spd" data-v="0.75" aria-checked="false">0,75×</button><button type="button" role="radio" class="spd" data-v="1" aria-checked="true">1×</button><button type="button" role="radio" class="spd" data-v="1.5" aria-checked="false">1,5×</button><button type="button" role="radio" class="spd" data-v="2" aria-checked="false">2×</button><button type="button" role="radio" class="spd" data-v="4" aria-checked="false">4×</button></div>
         </div>
       </div>
     </div>
     <div class="fb-info" id="fbInfo">
-      <span class="clock" aria-label="Oynatma konumu"><span id="tNow">0:00.00</span><span class="of" id="tTotal">0:00.00</span><span id="sumDur" hidden>–</span></span>
+      <span class="clock for-video" aria-label="Oynatma konumu"><span id="tNow">0:00.00</span><span class="of" id="tTotal">0:00.00</span><span id="sumDur" hidden>–</span></span>
       <span class="info-sub"><span id="sumState"></span><span id="sumSize"></span><span id="sumBytes"></span><span class="flags" id="sumFlags"></span></span>
     </div>
     <div class="fb-right">
       <div class="fb-center" inert>
         <div class="tools" role="group" aria-label="Çizim">
-      <button type="button" class="tool" data-tool="arrow" aria-pressed="false" aria-label="Ok" title="Ok çiz: videonun üzerinde sürükle">
+      <button type="button" class="tool" data-tool="arrow" aria-pressed="false" aria-label="Ok" title="Ok çiz: üzerinde sürükle">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13L12.5 3.5M7 3.5h5.5V9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button type="button" class="tool" data-tool="ellipse" aria-pressed="false" aria-label="Daire" title="Daire çiz: sürükle, Shift ile tam daire">
         <svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="8" rx="5.5" ry="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></button>
@@ -105,6 +105,7 @@
   <main class="stage" id="stage">
     <div class="viewport" id="viewport">
       <video id="video" preload="auto" playsinline disablepictureinpicture></video>
+      <img class="photo" id="photo" alt="" draggable="false" hidden>
       <canvas class="anno-canvas" id="annoCanvas" hidden aria-hidden="true"></canvas>
       <div class="frame-layer" id="frameLayer" hidden>
         <div class="dim" id="dimT"></div><div class="dim" id="dimB"></div><div class="dim" id="dimL"></div><div class="dim" id="dimR"></div>
@@ -126,9 +127,9 @@
     </div>
 
     <div class="empty" id="empty">
-      <h1>Videoyu buraya sürükle</h1>
+      <h1>Video ya da fotoğrafı buraya sürükle</h1>
       <p>ya da</p>
-      <button id="btnOpen2" class="btn primary" type="button">Video aç…</button>
+      <button id="btnOpen2" class="btn primary" type="button">Dosya aç…</button>
       <p class="hint"><kbd>Ctrl O</kbd></p>
     </div>
 
@@ -142,7 +143,7 @@
   </main>
 
   <footer class="transport" id="transport">
-    <div class="timeline" id="timeline">
+    <div class="timeline for-video" id="timeline">
       <div class="ruler" id="ruler" title="Tıkla ya da sürükle: videoda gez"></div>
       <div class="ruler-hover" id="rulerHover" hidden><span></span></div>
       <div class="track" id="track" data-mode="keep">
@@ -161,11 +162,11 @@
 
     <div class="controls">
       <div class="ctl-left">
-        <button id="btnPlay" class="playbtn" type="button" aria-label="Oynat" title="Oynat (Boşluk)" disabled>
+        <button id="btnPlay" class="playbtn for-video" type="button" aria-label="Oynat" title="Oynat (Boşluk)" disabled>
         <svg class="i-play" viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.8v12.4L16 10z" fill="currentColor"/></svg>
         <svg class="i-pause" viewBox="0 0 20 20" aria-hidden="true"><rect x="5" y="4" width="3.4" height="12" rx="1" fill="currentColor"/><rect x="11.6" y="4" width="3.4" height="12" rx="1" fill="currentColor"/></svg>
       </button>
-        <div class="volume" title="Önizleme ses düzeyi (kaydedilen dosyayı etkilemez)">
+        <div class="volume for-video" title="Önizleme ses düzeyi (kaydedilen dosyayı etkilemez)">
           <button id="btnVol" class="iconbtn" type="button" aria-label="Önizleme sesini kapat" title="Önizleme sesini kapat / aç">
             <svg class="i-on" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7.5h2.8L10 4.5v11l-3.7-3H3.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 7.3a3.6 3.6 0 0 1 0 5.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path class="w2" d="M15.2 5.2a6.6 6.6 0 0 1 0 9.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
             <svg class="i-off" viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 7.5h2.8L10 4.5v11l-3.7-3H3.5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M13 8l4 4M17 8l-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
@@ -195,7 +196,7 @@
         <button type="button" class="mitem" id="btnCropReset" hidden>Kadrajı sıfırla</button>
       </div>
       </div>
-        <button type="button" class="dropbtn tbtn" id="btnCut" aria-pressed="false" title="Kes: film şeridinde sürükleyerek aralık kes ya da geri ekle">
+        <button type="button" class="dropbtn tbtn for-video" id="btnCut" aria-pressed="false" title="Kes: film şeridinde sürükleyerek aralık kes ya da geri ekle">
           <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5.5" cy="14.5" r="2.3" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="14.5" cy="14.5" r="2.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M7.2 12.8L14.5 3.5M12.8 12.8L5.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
           <span>Kes</span>
         </button>
@@ -233,9 +234,11 @@
             <button type="button" class="mitem two" id="btnOverwrite" role="menuitem"><svg class="mi-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M9 1.75H4.5a1.5 1.5 0 0 0-1.5 1.5v9.5a1.5 1.5 0 0 0 1.5 1.5h7a1.5 1.5 0 0 0 1.5-1.5V5.75L9 1.75z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 1.9v3.85h3.85" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M10.4 8.6a2.6 2.6 0 1 0 .3 2.1M10.6 7.2v1.6H9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b>Orijinalin üstüne kaydet</b><small>Kaydettikten hemen sonra geri alınabilir</small></span><span class="am-keys">Ctrl Alt S</span></button>
             <button type="button" class="mitem two" id="btnSaveAs" role="menuitem"><svg class="mi-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.75 4.25a1.5 1.5 0 0 1 1.5-1.5h2.9l1.5 1.75h5.1a1.5 1.5 0 0 1 1.5 1.5v5.75a1.5 1.5 0 0 1-1.5 1.5h-9.5a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M5.5 9.25h5M8.75 7.5l1.75 1.75-1.75 1.75" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span><b>Farklı kaydet…</b><small>Yeri ve adı sen seç</small></span><span class="am-keys">Ctrl Shift S</span></button>
             <hr class="msep">
-            <div class="outopt"><span class="outopt-lbl" id="lblRes">Çözünürlük</span>
+            <div class="outopt for-photo"><span class="outopt-lbl" id="lblScale">Çözünürlük</span>
+              <div class="seg" id="segScale" role="radiogroup" aria-labelledby="lblScale"><button type="button" role="radio" data-v="0">Orijinal</button><button type="button" role="radio" data-v="75">%75</button><button type="button" role="radio" data-v="50">%50</button><button type="button" role="radio" data-v="25">%25</button></div></div>
+            <div class="outopt for-video"><span class="outopt-lbl" id="lblRes">Çözünürlük</span>
               <div class="seg" id="segRes" role="radiogroup" aria-labelledby="lblRes"><button type="button" role="radio" data-v="0">Orijinal</button><button type="button" role="radio" data-v="1080">1080p</button><button type="button" role="radio" data-v="720">720p</button><button type="button" role="radio" data-v="480">480p</button><button type="button" role="radio" data-v="360">360p</button></div></div>
-            <div class="outopt" title="Kalite düştükçe dosya küçülür. Kesit ayarı her videoya göre seçer; boyut yaklaşık tutar"><span class="outopt-lbl" id="lblQual">Kalite</span>
+            <div class="outopt" title="Kalite düştükçe dosya küçülür. Kesit ayarı her dosyaya göre seçer; boyut yaklaşık tutar"><span class="outopt-lbl" id="lblQual">Kalite</span>
               <div class="seg" id="segLevel" role="radiogroup" aria-labelledby="lblQual"><button type="button" role="radio" data-v="orig" title="Kalite kaybı yok">Orijinal</button><button type="button" role="radio" data-v="high" title="Yaklaşık %20 küçük">Yüksek</button><button type="button" role="radio" data-v="medium" title="Yaklaşık %40 küçük">Orta</button><button type="button" role="radio" data-v="low" title="Yaklaşık %60 küçük">Düşük</button><button type="button" role="radio" data-v="vlow" title="Yaklaşık %80 küçük">Çok düşük</button></div></div>
             <p class="outopt-note" id="outOptNote" aria-live="polite"></p>
           </div>
@@ -289,6 +292,7 @@
 <script src="pathx.js"></script>
 <script src="geometry.js"></script>
 <script src="ffcore.js"></script>
+<script src="photo.js"></script>
 <script src="bridge.js"></script>
 <script src="renderer.js"></script>
 </body>

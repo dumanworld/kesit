@@ -336,7 +336,10 @@ input:disabled { opacity: .45; }
 /* ---------- Sahne ---------- */
 .stage { position: relative; min-height: 0; overflow: hidden; margin: 0 var(--s4); border-radius: var(--r-stage); background: var(--stage); }
 .viewport { position: absolute; inset: var(--s3); }
-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; }
+video, .photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: transparent; }
+/* Fotoğraf açıkken yalnız videoya özgü denetimler gizlenir */
+.app[data-kind="photo"] .for-video, .app:not([data-kind="photo"]) .for-photo { display: none !important; }
+.app[data-kind="photo"] video { visibility: hidden; }
 .app[data-state="empty"] .viewport { display: none; }
 .app.drawing .viewport { cursor: crosshair; }
 
@@ -752,7 +755,7 @@ body.dragging .drop-hint { display: flex; }
 
 /* Yalnız kırpılan alan: video büyütülür, taşan kısım kesilir */
 .viewport.crop-focus { overflow: hidden; border-radius: 2px; }
-.viewport.crop-focus video { inset: auto; object-fit: fill; }
+.viewport.crop-focus video, .viewport.crop-focus .photo { inset: auto; object-fit: fill; }
 .viewport.crop-focus .dim { display: none; }
 .viewport.crop-focus .crop { outline: 0; box-shadow: none; }
 

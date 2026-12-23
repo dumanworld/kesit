@@ -21,6 +21,8 @@ use tauri_plugin_updater::UpdaterExt;
 const VIDEO_EXT: &[&str] = &[
     "mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "m2ts", "ts", "3gp", "wmv", "flv", "mpg", "mpeg",
 ];
+/// Kesit'in düzenleyebildiği fotoğraflar (src/photo.js FORMAT ile aynı)
+const PHOTO_EXT: &[&str] = &["jpg", "jpeg", "jfif", "png", "webp", "bmp", "avif"];
 
 struct AppState {
     jobs: Mutex<HashMap<u32, Arc<Mutex<Child>>>>,
@@ -529,8 +531,10 @@ async fn pick_video(app: AppHandle) -> Option<String> {
         let mut d = app
             .dialog()
             .file()
-            .set_title("Video aç")
+            .set_title("Dosya aç")
+            .add_filter("Video ve fotoğraflar", &[VIDEO_EXT, PHOTO_EXT].concat())
             .add_filter("Videolar", VIDEO_EXT)
+            .add_filter("Fotoğraflar", PHOTO_EXT)
             .add_filter("Tüm dosyalar", &["*"]);
         if let Some(w) = app.get_webview_window("main") {
             d = d.set_parent(&w);
@@ -876,7 +880,7 @@ foreach ($p in ($env:KESIT_LNKS -split "`n")) {
     let _ = hidden_command("ie4uinit.exe").arg("-show").status();
 }
 
-/// Videolara sağ tıklayınca "Kesit ile düzenle". Yönetici izni gerektirmez (HKCU).
+/// Video ve fotoğraflara sağ tıklayınca "Kesit ile düzenle". Yönetici izni gerektirmez (HKCU).
 #[cfg(windows)]
 fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
     let Ok(exe_path) = std::env::current_exe() else { return };
@@ -891,10 +895,13 @@ fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
         .unwrap_or_else(|| format!("{exe},0"));
     let esc = |s: &str| s.replace('\\', r"\\").replace('"', "\\\"");
     let mut txt = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
-    for ext in VIDEO_EXT {
+    for ext in VIDEO_EXT.iter().chain(PHOTO_EXT) {
         let key = menu_key(ext);
         txt += &format!("[{key}]\r\n@=\"Kesit ile düzenle\"\r\n\"Icon\"=\"{}\"\r\n\r\n", esc(&icon_val));
         txt += &format!("[{key}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" \"%1\"")));
+        if PHOTO_EXT.contains(ext) {
+            continue; // sağ tıkla küçültme yalnız videoda
+        }
         // "Kesit ile küçült" alt menüsü: dosyayı seçilen kalitede küçültüp orijinalin üstüne kaydeder
         let sub = shrink_key(ext);
         txt += &format!("[{sub}]\r\n\"MUIVerb\"=\"Kesit ile küçült\"\r\n\"Icon\"=\"{}\"\r\n\"SubCommands\"=\"\"\r\n\r\n", esc(&icon_val));
@@ -920,7 +927,7 @@ fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
 
 #[cfg(windows)]
 fn unregister_context_menu() {
-    for ext in VIDEO_EXT {
+    for ext in VIDEO_EXT.iter().chain(PHOTO_EXT) {
         for k in [menu_key(ext), shrink_key(ext)] {
             let key = k.replacen("HKEY_CURRENT_USER", "HKCU", 1);
             let _ = hidden_command("reg").args(["delete", key.as_str(), "/f"]).status();

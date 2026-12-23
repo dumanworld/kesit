@@ -273,6 +273,41 @@
     await ok('boşken geri al kapalı', document.getElementById('btnUndo').disabled);
     await ok('geliştirme sürümünde güncelleme denetimi kapalı', (await api.checkUpdate()) === null);
 
+    // --- Fotoğraf: aç, kırp, görsel ekle, küçült, kaydet, üstüne kaydet, geri al ---
+    {
+      const c = document.createElement('canvas'); c.width = 1600; c.height = 1200;
+      const g = c.getContext('2d');
+      for (let i = 0; i < 4000; i++) { g.fillStyle = `hsl(${(i * 47) % 360} 60% ${30 + (i % 40)}%)`; g.fillRect((i * 137) % 1600, (i * 71) % 1200, 60, 40); }
+      await invoke('fs_write_base64', { path: work('foto.jpg'), data: c.toDataURL('image/jpeg', 0.97).split(',')[1] });
+      const size0 = (await invoke('fs_stat', { path: work('foto.jpg') })).size;
+      await K.dropImage(work('foto.jpg'));
+      const opened = await until(() => K.state.kind === 'photo' && K.state.info && K.state.info.width === 1600, 8000);
+      await ok('fotoğraf bırakınca açıldı', opened && document.getElementById('timeline').offsetParent === null);
+      const measured = (re) => until(() => { const n = document.getElementById('outOptNote').textContent; return re.test(n) && !/hesaplanıyor/.test(n) ? n : null; }, 15000);
+      document.querySelector('#segLevel [data-v="medium"]').click();
+      const n1 = await measured(/→/);
+      const m = K.photoOut.val && K.photoOut.val.blob ? K.photoOut.val.blob.size / size0 : 9;
+      await ok('fotoğraf Orta kalitede küçülüyor', n1 && m < 0.8, { n1, m });
+      K.setRatio('1:1');
+      await K.dropImage(media('overlay.png'));
+      await ok('fotoğrafın üstüne görsel eklendi', K.state.annos.length === 1 && K.state.annos[0].type === 'picture');
+      document.querySelector('#segScale [data-v="50"]').click();
+      await measured(/^600×600/);
+      document.getElementById('btnSaveVersion').click();
+      await ok('fotoğraf yeni dosyaya kaydedildi', await until(() => toastHas(/Kaydedildi: foto_kesit\.jpg/), 15000));
+      const rp = await api.openPhoto(work('foto_kesit.jpg'));
+      const im = new Image();
+      if (rp.ok) { im.src = URL.createObjectURL(rp.blob); await im.decode().catch(() => {}); }
+      await ok('kaydedilen fotoğraf 600×600', im.naturalWidth === 600 && im.naturalHeight === 600, [im.naturalWidth, im.naturalHeight]);
+      document.getElementById('btnOverwrite').click();
+      await ok('fotoğraf orijinalin üstüne kaydedildi', await until(() => toastHas(/^\s*Kaydedildi \(/) && K.state.info.width === 600, 15000));
+      document.querySelector('#toastActions .toast-primary').click();
+      await until(() => toastHas(/Geri alındı/), 15000);
+      await ok('fotoğraf geri alındı', K.state.info.width === 1600 && (await invoke('fs_stat', { path: work('foto.jpg') })).size === size0);
+      await K.closeFile();
+      await ok('fotoğraf kapandı', !K.state.info && K.state.kind === 'video');
+    }
+
     // --- Klasik sağ tık menüsü (yalnızca Windows) ---
     if (api.isWindows) {
       const before = await api.classicMenuGet();

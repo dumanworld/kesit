@@ -387,6 +387,55 @@ async function t(name, fn) {
     assert.throws(() => F.buildExportPlan({ input: L, output: o('z.mp4'), info: land, start: 0, end: 10, mode: 'remove', quality: 'precise' }), /kalacak/);
   });
 
+  // ---- Fotoğraf ----
+  const PH = require('../src/photo.js');
+  await t('fotoğraf: biçim seçimi', () => {
+    assert.strictEqual(PH.outFormat('jpg', 'low', false), 'jpg');
+    assert.strictEqual(PH.outFormat('png', 'orig', true), 'png');
+    assert.strictEqual(PH.outFormat('png', 'medium', false), 'jpg');
+    assert.strictEqual(PH.outFormat('png', 'medium', true), 'webp');
+    assert.strictEqual(PH.outFormat('bmp', 'orig', false), 'png');
+    assert.strictEqual(PH.outFormat('avif', 'orig', false), 'jpg');
+    assert(PH.isPhoto('.JPG') && !PH.isPhoto('.gif') && PH.isHeic('.HEIC'));
+    assert(PH.canOverwrite('jpg', 'low') && PH.canOverwrite('png', 'orig') && !PH.canOverwrite('png', 'low') && !PH.canOverwrite('bmp', 'orig'));
+  });
+  await t('fotoğraf: kırpma ve yüzde ile çıktı boyutu', () => {
+    const info = { width: 4031, height: 3023, sar: 1 };
+    assert.deepStrictEqual((({ w, h }) => [w, h])(PH.dims(info, null, 0)), [4031, 3023]);
+    assert.deepStrictEqual((({ w, h }) => [w, h])(PH.dims(info, null, 50)), [2016, 1512]);
+    const d = PH.dims({ width: 4000, height: 3000, sar: 1 }, { x: 0.125, y: 0, w: 0.75, h: 1, ratio: 1 }, 50);
+    assert.deepStrictEqual([d.c.w, d.c.h, d.c.x, d.w, d.h], [3000, 3000, 500, 1500, 1500]);
+  });
+  await t('fotoğraf: kalite hedefe sığan en yüksek değerde, aralığın dışına çıkmaz', async () => {
+    const enc = async (q) => ({ q, size: q * 10 });
+    assert.strictEqual((await PH.pickQuality([70, 80], 900, enc)).q, 80); // hedef bol: en iyi kalite
+    assert.strictEqual((await PH.pickQuality([70, 80], 100, enc)).q, 70); // hedef imkânsız: kalite korunur
+    const r = await PH.pickQuality([70, 80], 750, enc);
+    assert(r.q >= 73 && r.q <= 75, `q ${r.q}`);
+  });
+  await t('fotoğraf: EXIF taşınır, yön 1 olur, boyut yenilenir', () => {
+    for (const le of [true, false]) {
+      const tiff = new DataView(new ArrayBuffer(8 + 2 + 24 + 4 + 2 + 24 + 4));
+      tiff.setUint16(0, le ? 0x4949 : 0x4d4d); tiff.setUint16(2, 42, le); tiff.setUint32(4, 8, le);
+      const ent = (o, tag, type, val) => { tiff.setUint16(o, tag, le); tiff.setUint16(o + 2, type, le); tiff.setUint32(o + 4, 1, le); if (type === 3) tiff.setUint16(o + 8, val, le); else tiff.setUint32(o + 8, val, le); };
+      tiff.setUint16(8, 2, le); ent(10, 0x0112, 3, 6); ent(22, 0x8769, 4, 38); tiff.setUint32(34, 999, le);
+      tiff.setUint16(38, 2, le); ent(40, 0xa002, 4, 4000); ent(52, 0xa003, 3, 3000);
+      const body = [0x45, 0x78, 0x69, 0x66, 0, 0, ...new Uint8Array(tiff.buffer)], len = body.length + 2;
+      const src = Uint8Array.from([0xff, 0xd8, 0xff, 0xe1, len >> 8, len & 255, ...body, 0xff, 0xda, 0, 2]);
+      const seg = PH.readExif(src);
+      assert.strictEqual(seg.length, len + 2);
+      const plain = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xdb, 0, 2, 0xff, 0xda, 0, 2]);
+      const out = PH.insertExif(plain, PH.fixExif(seg, 800, 600));
+      assert.deepStrictEqual([...out.slice(0, 8)], [...plain.slice(0, 8)]);
+      assert.deepStrictEqual([...out.slice(-8)], [...plain.slice(-8)]);
+      const d = new DataView(PH.readExif(out).slice(10).buffer);
+      assert.strictEqual(d.getUint16(18, le), 1); assert.strictEqual(d.getUint32(34, le), 0);
+      assert.strictEqual(d.getUint32(48, le), 800); assert.strictEqual(d.getUint16(60, le), 600);
+    }
+    assert.strictEqual(PH.readExif(Uint8Array.from([0xff, 0xd8, 0xff, 0xda, 0, 2])), null);
+    assert.strictEqual(PH.fixExif(Uint8Array.from([0xff, 0xe1, 0, 9, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x49]), 1, 1), null);
+  });
+
   console.log(`\n${pass} geçti, ${fail} başarısız`);
   process.exit(fail ? 1 : 0);
 })();
