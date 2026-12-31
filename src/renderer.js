@@ -845,7 +845,7 @@
     const d = F.dims(state.info, state.crop, state.resize);
     const size = !edits ? state.fileSize : res && res.blob ? res.blob.size : 0;
     const busy = edits && !res;
-    const bytes = busy ? 'boyut hesaplanıyor…' : size ? fmtBytes(size) : '';
+    const bytes = busy ? 'boyut hesaplanıyor…' : res && res.failed ? 'boyut hesaplanamadı' : size ? fmtBytes(size) : '';
     el.sumSize.textContent = `${d.w}×${d.h}`;
     $('sumBytes').textContent = bytes;
     $('sumState').textContent = ''; el.sumFlags.textContent = '';
