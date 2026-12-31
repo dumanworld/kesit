@@ -440,6 +440,69 @@ async fn clipboard_copy_file(path: String) -> Result<(), String> {
     }
 }
 
+/// Panoya "dosya" olarak kopyalanmış yollar (Gezgin'de Ctrl+C); yoksa boş liste.
+#[tauri::command]
+fn clipboard_files() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        #[link(name = "user32")]
+        extern "system" {
+            fn OpenClipboard(hwnd: isize) -> i32;
+            fn CloseClipboard() -> i32;
+            fn GetClipboardData(format: u32) -> isize;
+        }
+        #[link(name = "shell32")]
+        extern "system" {
+            fn DragQueryFileW(hdrop: isize, index: u32, buf: *mut u16, len: u32) -> u32;
+        }
+        const CF_HDROP: u32 = 15;
+        let mut out = Vec::new();
+        unsafe {
+            // Pano o anda başka bir programda açık olabilir: birkaç kez dener
+            let mut tries = 0;
+            while OpenClipboard(0) == 0 {
+                tries += 1;
+                if tries == 10 {
+                    return out;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let h = GetClipboardData(CF_HDROP);
+            if h != 0 {
+                for i in 0..DragQueryFileW(h, u32::MAX, std::ptr::null_mut(), 0) {
+                    let n = DragQueryFileW(h, i, std::ptr::null_mut(), 0);
+                    let mut buf = vec![0u16; n as usize + 1];
+                    let n = DragQueryFileW(h, i, buf.as_mut_ptr(), n + 1) as usize;
+                    out.push(std::ffi::OsString::from_wide(&buf[..n]).to_string_lossy().to_string());
+                }
+            }
+            CloseClipboard();
+        }
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        // Geliştirme: clipboard_copy_file'ın yazdığı dosya
+        std::fs::read_to_string(std::env::temp_dir().join("kesit-pano-son.txt")).map(|p| vec![p]).unwrap_or_default()
+    }
+}
+
+/// Pano klasöründeki dosyalar bir gün sonra silinir; onlardan üretilenler Resimler ya da Videolar'a kaydedilir.
+/// Başka bir yerdeki dosya için None (kendi klasörüne kaydedilir).
+#[tauri::command]
+fn clipboard_save_dir(app: AppHandle, path: String) -> Option<String> {
+    let p = Path::new(&path);
+    if !p.starts_with(clipboard_root()) {
+        return None;
+    }
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let dir = if PHOTO_EXT.contains(&ext.as_str()) { app.path().picture_dir() } else { app.path().video_dir() };
+    let dir = dir.or_else(|_| app.path().home_dir()).ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.to_string_lossy().to_string())
+}
+
 // ---------------- Pencereler ----------------
 
 #[derive(Serialize, Clone)]
@@ -1114,7 +1177,7 @@ pub fn run() {
             ff_run, ff_kill, ff_capture,
             fs_exists, fs_stat, fs_write_base64, fs_write_text, fs_rename, fs_copy, fs_remove, fs_remove_dir, fs_mkdtemp, temp_root,
             trash_item, set_hidden, reveal, open_path, open_url,
-            clipboard_target, clipboard_copy_file, classic_menu_get, classic_menu_set, restart_explorer,
+            clipboard_target, clipboard_copy_file, clipboard_files, clipboard_save_dir, classic_menu_get, classic_menu_set, restart_explorer,
             take_pending, take_shrink, shrink_done, pick_video, pick_image, pick_save, update_check, update_install,
             get_settings, set_settings, set_zoom, set_titlebar, selftest_report
         ])

@@ -10,6 +10,7 @@ Windows için hızlı video kesme ve kırpma uygulaması. Videoya sağ tıkla, "
 - Hassas mod (H.264 MP4, iPhone HDR'yi SDR'ye çevirir) ya da hızlı ve kayıpsız mod
 - Sol üstte Dosya / Düzen / Görünüm / Yardım menüsü, geri al ve yinele düğmeleri (Ctrl+Z / Ctrl+Y)
 - Kaydedilmemiş değişiklik varken başka dosya açınca ya da kapatınca sorar
+- Kopyalanan video, fotoğraf ya da ekran görüntüsünü Ctrl+V ile açar; açık dosya varsa fotoğrafı daire içinde üstüne ekler
 - Düzenlenen videoyu panoya dosya olarak kopyalar (Ctrl+Shift+C)
 - Kendini günceller
 

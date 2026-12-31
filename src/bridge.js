@@ -434,11 +434,14 @@
     const msg = C.friendlyError(errObj(e));
     return /^Video işlenemedi/.test(msg) ? `Fotoğraf dosyası okunamadı ya da yazılamadı. (Ayrıntı: ${String(errObj(e).message).slice(0, 140)})` : msg;
   };
+  // Panodan gelen (geçici klasördeki) dosyanın kaydedileceği klasör; diğer dosyalarda null
+  const pasteDir = (file) => invoke('clipboard_save_dir', { path: file }).catch(() => null);
+  const saveDir = async (file) => (await pasteDir(file)) || P.dirname(file);
   async function openPhoto(file) {
     try {
       const st = await invoke('fs_stat', { path: file });
       if (!st) throw new Error('Dosya bulunamadı; taşınmış ya da silinmiş olabilir.');
-      return { ok: true, file, name: P.basename(file), blob: await readBlob(file) };
+      return { ok: true, file, name: P.basename(file), blob: await readBlob(file), pasted: !!(await pasteDir(file)) };
     } catch (e) {
       return { ok: false, error: photoError(e) };
     }
@@ -571,7 +574,7 @@
         const info = await probeInfo(file);
         const st = await invoke('fs_stat', { path: file });
         if (!st) throw new Error('Dosya bulunamadı; taşınmış ya da silinmiş olabilir.');
-        return { ok: true, info, file, name: P.basename(file), size: st.size, url: fileUrl(file) };
+        return { ok: true, info, file, name: P.basename(file), size: st.size, url: fileUrl(file), pasted: !!(await pasteDir(file)) };
       } catch (e) {
         return { ok: false, error: C.friendlyError(errObj(e)) };
       }
@@ -633,7 +636,7 @@
     openPhoto,
     savePhoto,
     saveDialog: async ({ input, suffix, ext, kind }) => {
-      const dir = P.dirname(input);
+      const dir = await saveDir(input);
       const base = P.basename(input, P.extname(input)) + suffix;
       const png = kind === 'png';
       let p = await invoke('pick_save', {
@@ -649,7 +652,7 @@
 
     // Kaydet: orijinalin yanına yeni bir sürüm (ad_kesit.mp4, ad_kesit_2.mp4 …); pencere açmaz.
     nextVersionPath: async ({ input, suffix, ext }) =>
-      uniquePath(P.dirname(input), P.basename(input, P.extname(input)) + suffix, ext),
+      uniquePath(await saveDir(input), P.basename(input, P.extname(input)) + suffix, ext),
 
     exportVideo,
     shrinkInPlace,
@@ -674,7 +677,14 @@
 
     undoSave,
     commitSave: () => commitBackup(),
-    clipboardImage: async () => null, // arayüz yapıştırma olayını kullanır
+    clipboardFiles: () => invoke('clipboard_files'),
+    // Panodaki görsel (ör. ekran görüntüsü) dosya değildir: açılabilsin diye geçici klasöre yazılır
+    saveClipboardImage: async (blob) => {
+      const ext = { 'image/jpeg': '.jpg', 'image/webp': '.webp', 'image/bmp': '.bmp' }[blob.type] || '.png';
+      const path = await invoke('clipboard_target', { name: `Yapıştırılan fotoğraf${ext}` });
+      await invoke('fs_write_base64', { path, data: await blobBase64(blob) });
+      return path;
+    },
     showInFolder: (p) => invoke('reveal', { path: p }).catch(() => {}),
     openPath: (p) => invoke('open_path', { path: p }).then(() => '', (e) => String(e)),
     pathForFile: () => '',

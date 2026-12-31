@@ -300,6 +300,7 @@
     cancelPreview();
     setKind('video');
     state.file = r.file;
+    setPasted(r.pasted);
     state.info = r.info;
     state.fileSize = r.size || 0;
     state.duration = r.info.duration;
@@ -344,6 +345,13 @@
     Object.assign(state, { resize: 0, level: 'orig', speed: 1, mute: false, quality: 'precise', ratioKey: 'orig', crop: null });
     el.optMute.checked = false;
   }
+  // Yapıştırılan görsel geçici bir dosyadan açılır: üstüne kaydedilmez, yeni dosya Resimler'e (videoysa Videolar'a) gider
+  function setPasted(on) {
+    state.pasted = !!on;
+    if (on && saveMode === 'overwrite') saveMode = 'version';
+    renderSaveMode();
+    $('btnSaveVersion').querySelector('small').textContent = !on ? 'Aynı klasöre, orijinal değişmez' : isPhoto() ? 'Resimler klasörüne' : 'Videolar klasörüne';
+  }
   function dropPhoto() {
     if (photo.src) URL.revokeObjectURL(photo.src);
     photo.removeAttribute('src');
@@ -374,6 +382,7 @@
     v.removeAttribute('src');
     v.load();
     setKind('photo');
+    setPasted(r.pasted);
     photo.src = url;
     photo.hidden = false;
     // duration 1: fotoğraf tek parçalı 1 saniyelik video gibi durur; süreye bakan ortak kod (parçalar, Kaydet) değişmeden çalışır
@@ -758,7 +767,7 @@
   function renderSaveMode() {
     const ico = document.querySelector(`#${SAVE_MODES[saveMode].item} .mi-ico`);
     $('btnExportIcon').replaceChildren(ico ? ico.cloneNode(true) : '');
-    el.btnExport.title = SAVE_MODES[saveMode].title;
+    el.btnExport.title = state.pasted && saveMode === 'version' ? `Yeni dosya olarak kaydet: ${isPhoto() ? 'Resimler' : 'Videolar'} klasörüne (Ctrl S)` : SAVE_MODES[saveMode].title;
     Object.entries(SAVE_MODES).forEach(([k, m]) => $(m.item).classList.toggle('current', k === saveMode));
   }
   renderSaveMode();
@@ -829,7 +838,7 @@
     }
     const src = F.FORMAT[state.srcExt];
     // Üstüne yazmak için çıktı aynı biçimde kalmalı (ölçüm gelene kadar tahmin)
-    const over = src === (res && res.format ? res.format : F.outFormat(src, state.level, false));
+    const over = !state.pasted && src === (res && res.format ? res.format : F.outFormat(src, state.level, false));
     if (res && !over && saveMode === 'overwrite') { saveMode = 'version'; renderSaveMode(); }
     const d = F.dims(state.info, state.crop, state.resize);
     const size = !edits ? state.fileSize : res && res.blob ? res.blob.size : 0;
@@ -844,7 +853,7 @@
     $('btnCopy').title = 'Panoya kopyala (Ctrl Shift C)';
     $('btnSaveVersion').disabled = !edits;
     $('btnOverwrite').disabled = !edits || !over;
-    $('btnOverwrite').title = over ? '' : `${state.srcExt.slice(1).toUpperCase()} başka biçimde kaydedilecek, orijinalin üstüne yazılamaz`;
+    $('btnOverwrite').title = over || state.pasted ? '' : `${state.srcExt.slice(1).toUpperCase()} başka biçimde kaydedilecek, orijinalin üstüne yazılamaz`;
     document.querySelectorAll('#segScale button').forEach((b) => { b.disabled = false; b.setAttribute('aria-checked', String(+b.dataset.v === state.resize)); });
     document.querySelectorAll('#segLevel button').forEach((b) => { b.disabled = false; b.setAttribute('aria-checked', String(b.dataset.v === state.level)); });
     const change = res && res.blob && !res.kept ? `${fmtBytes(state.fileSize)} → ${bytes}` : bytes;
@@ -869,7 +878,8 @@
     $('sumState').textContent = ''; // Kaan: "Değişiklik yok" yazmasın (pasif Kaydet zaten belli ediyor)
     el.btnSaveAs.disabled = dur < 0.05;
     $('btnSaveMenu').disabled = dur < 0.05;
-    $('btnSaveVersion').disabled = $('btnOverwrite').disabled = dur < 0.05 || !edits;
+    $('btnSaveVersion').disabled = dur < 0.05 || !edits;
+    $('btnOverwrite').disabled = $('btnSaveVersion').disabled || state.pasted;
     scheduleSample();
     const est = estimateSize();
     const busy = measuring();
@@ -1829,48 +1839,54 @@
       im.src = url;
     });
   }
-  // Panodaki görseli okur: önce web pano API'si, olmazsa ana süreç
+  // Menüden yapıştırınca panodaki görseli okur (Ctrl+V'de görsel yapıştırma olayından gelir)
   async function readClipboardImage() {
     try {
       const items = await navigator.clipboard.read();
       for (const it of items) {
         const type = it.types.find((t) => t.startsWith('image/'));
-        if (type) return await blobToDataUrl(await it.getType(type));
+        if (type) return await it.getType(type);
       }
     } catch (_) { /* izin yok ya da görsel yok */ }
-    const r = await api.clipboardImage().catch(() => null);
-    return r ? r.dataUrl : null;
+    return null;
   }
-  async function addImage(src) {
+  async function addImage(src, shape = annoPrefs.shape) {
     const token = state.loadToken, im = getImg(src);
     try { await im.decode(); } catch (_) { /* aşağıda boyuttan anlaşılır */ }
     if (!im.naturalWidth) throw new Error('Görsel okunamadı');
     if (token !== state.loadToken) return;
     commitText();
     // Görünen alanın (kırpma varsa onun) ortasına
-    const c = F.dims(state.info, state.crop, 0).c, { shape, frame } = annoPrefs;
+    const c = F.dims(state.info, state.crop, 0).c, { frame } = annoPrefs;
     const a = { id: ++annoSeq, type: 'image', cx: c.x + c.w / 2, cy: c.y + c.h / 2, ...shapeSize(src, shape, Math.min(c.w, c.h) * 0.32), shape, frame, src };
     state.annos.push(a);
     state.sel = a.id;
     if (state.tool) setTool(state.tool);
     annosChanged();
   }
-  async function pasteImage() {
-    if (!state.info) return;
-    const src = await readClipboardImage();
-    if (!src) { toast('Panoda görsel yok; bir görseli kopyalayıp tekrar dene', 'error'); return; }
-    try { await addImage(src); } catch (_) { toast('Panodaki görsel okunamadı', 'error'); }
+  // Yapıştır: açık dosya yoksa kopyalanan video ya da fotoğraf açılır, varsa fotoğraf daire içinde üstüne eklenir.
+  async function paste(blob = null) {
+    if (state.exporting || asking || updating) return;
+    const token = state.loadToken, open = !!state.info;
+    const path = ((await api.clipboardFiles().catch(() => [])) || [])[0];
+    if (!path && !blob) blob = await readClipboardImage();
+    if (token !== state.loadToken || state.exporting || asking) return; // bu arada başka dosya açıldı
+    if (!path && !blob) { toast(open ? 'Kopyalanmış fotoğraf yok. Bir fotoğrafı kopyalayıp tekrar dene' : 'Kopyalanmış video ya da fotoğraf yok. Birini kopyalayıp tekrar dene', 'error'); return; }
+    if (!open) {
+      try { await openFile(path || await api.saveClipboardImage(blob)); }
+      catch (_) { toast('Kopyalanan fotoğraf açılamadı', 'error'); }
+      return;
+    }
+    if (path && !blob && !F.isPhoto(extOf(path))) { toast('Açık dosyanın üstüne yalnız fotoğraf yapıştırılabilir. Kopyaladığın videoyu açmak için önce bunu kapat (Ctrl W)', 'error'); return; }
+    try { await addImage(await blobToDataUrl(blob || await api.readImage(path)), 'circle'); }
+    catch (_) { toast('Kopyalanan fotoğraf eklenemedi', 'error'); }
   }
   // Ctrl+V: tarayıcının yapıştırma olayı (izin gerektirmez, ekran görüntüleri dahil)
-  document.addEventListener('paste', async (e) => {
-    if (!state.info || state.exporting) return;
+  document.addEventListener('paste', (e) => {
     if (e.target && e.target.tagName === 'INPUT' && e.target.type === 'text') return; // süre kutusuna metin yapıştırma
-    const items = [...((e.clipboardData && e.clipboardData.items) || [])];
-    const item = items.find((i) => i.kind === 'file' && i.type.startsWith('image/'));
-    if (!item) { e.preventDefault(); pasteImage(); return; }
     e.preventDefault();
-    try { await addImage(await blobToDataUrl(item.getAsFile())); }
-    catch (_) { toast('Panodaki görsel okunamadı', 'error'); }
+    const item = [...((e.clipboardData && e.clipboardData.items) || [])].find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+    paste(item ? item.getAsFile() : null);
   });
   function clearAnnos() { commitText(true); state.annos = []; state.sel = null; state.adrag = null; if (state.tool) setTool(state.tool); drawAnnos(); }
 
@@ -2185,6 +2201,7 @@
     if (toClipboard || asVersion) overwrite = false;
     commitText();
     if (!state.info || state.exporting) return;
+    if (overwrite && state.pasted) overwrite = false; // geçici dosyanın üstüne yazılmaz: yerini sorar
     if (isPhoto()) return savePhoto(toClipboard ? 'clipboard' : asVersion ? 'version' : overwrite ? 'overwrite' : 'saveas');
     if ((overwrite || asVersion) && !hasEdits()) { toast('Kaydedilecek değişiklik yok'); return; }
     if (outputDuration() < 0.05) { toast('Çıktıda kalacak bir bölüm yok, başlangıç ve bitişi kontrol et', 'error'); return; }
@@ -2716,7 +2733,7 @@
       ['Oynat, durdur', 'Boşluk'], ['Parçanın başı, sonu', 'I  O'], ['Bir kare, bir saniye', '←  →  Shift'],
       ['Başa, sona', 'Home  End'], ['Sonucu önizle', 'P'], ['Geri al, yinele', 'Ctrl Z  Ctrl Y'],
       ['Dosya aç, kapat', 'Ctrl O  Ctrl W'], ['Kaydet, farklı kaydet', 'Ctrl S  Ctrl Shift S'],
-      ['Panoya kopyala', 'Ctrl Shift C'], ['Görsel yapıştır', 'Ctrl V'], ['Seçili çizimi sil', 'Delete'], ['Yakınlaştır, uzaklaştır', 'Ctrl +  Ctrl −  Ctrl 0'],
+      ['Panoya kopyala', 'Ctrl Shift C'], ['Yapıştır', 'Ctrl V'], ['Seçili çizimi sil', 'Delete'], ['Yakınlaştır, uzaklaştır', 'Ctrl +  Ctrl −  Ctrl 0'],
       ['Menü', 'Alt  F10']
     ]) {
       const dt = document.createElement('dt'); dt.textContent = what;
@@ -2765,7 +2782,7 @@
     { label: 'Dosya', items: [
       { label: 'Dosya aç…', keys: 'Ctrl O', run: openDialog },
       { label: 'Kaydet', keys: 'Ctrl S', run: () => doExport('version'), on: () => hasFile() && hasEdits() && outputDuration() >= 0.05 },
-      { label: 'Orijinalin üstüne kaydet', keys: 'Ctrl Alt S', run: () => doExport(true), on: () => hasFile() && hasEdits() && outputDuration() >= 0.05 },
+      { label: 'Orijinalin üstüne kaydet', keys: 'Ctrl Alt S', run: () => doExport(true), on: () => hasFile() && !state.pasted && hasEdits() && outputDuration() >= 0.05 },
       { label: 'Farklı kaydet…', keys: 'Ctrl Shift S', run: () => doExport(false), on: () => hasFile() && outputDuration() >= 0.05 },
       { label: 'Panoya kopyala', keys: 'Ctrl Shift C', run: copyToClipboard, on: () => hasFile() && outputDuration() >= 0.05 && estimateSize() <= CLIP_MAX },
       { video: true, label: 'Bu kareyi PNG olarak kaydet…', run: saveFrame, on: hasFile },
@@ -2789,7 +2806,7 @@
       '-',
       { label: 'Görsel ekle…', run: pickImage, on: hasFile },
       { label: 'Yazı ekle', run: addText, on: hasFile },
-      { label: 'Görseli yapıştır', keys: 'Ctrl V', run: pasteImage, on: hasFile },
+      { label: 'Yapıştır', keys: 'Ctrl V', run: () => paste(), on: () => !state.exporting },
       { label: 'Kırpmayı sıfırla', run: resetCrop, on: () => hasFile() && !!state.crop },
       { label: 'Çizimleri temizle', run: () => { clearAnnos(); annosChanged(); }, on: () => hasFile() && state.annos.length > 0 }
     ] },
@@ -2988,5 +3005,5 @@
   setTimeout(() => checkUpdate(false), 4000);
 
   // Test kancası (yalnızca geliştirme sırasında kullanılır)
-  window.__kesit = { state, copyToClipboard, estimateSize, addText, openFile, requestOpen, addImageFile, dropImage, photoOut, hasUnsaved, closeFile, openAppMenu, setIn, setOut, seekTo, setRatio };
+  window.__kesit = { state, paste, copyToClipboard, estimateSize, addText, openFile, requestOpen, addImageFile, dropImage, photoOut, hasUnsaved, closeFile, openAppMenu, setIn, setOut, seekTo, setRatio };
 })();

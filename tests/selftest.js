@@ -273,6 +273,52 @@
     await ok('boşken geri al kapalı', document.getElementById('btnUndo').disabled);
     await ok('geliştirme sürümünde güncelleme denetimi kapalı', (await api.checkUpdate()) === null);
 
+    // --- Yapıştır: açık dosya yokken açar, varken fotoğrafı daire içinde ekler ---
+    {
+      const c = document.createElement('canvas'); c.width = 640; c.height = 480;
+      const g = c.getContext('2d'); g.fillStyle = '#2a7'; g.fillRect(0, 0, 640, 480);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+      const pasteEvent = (file) => {
+        const dt = new DataTransfer();
+        if (file) dt.items.add(file);
+        document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      };
+      const close = async () => {
+        const p = K.closeFile();
+        if (await until(askOpen, 500)) document.getElementById('askDiscard').click();
+        await p;
+      };
+      const realFiles = api.clipboardFiles;
+      const copied = await api.copyFileToClipboard(work('land.mp4'));
+      const listed = await api.clipboardFiles();
+      await ok('kopyalanan dosyanın yolu panodan okundu', copied.ok && listed.length === 1 && P.same(listed[0], work('land.mp4')), listed);
+      pasteEvent();
+      await ok('yapıştırınca kopyalanan video açıldı', await until(() => K.state.kind === 'video' && K.state.info && K.state.file.endsWith('land.mp4'), 8000) && !K.state.pasted);
+      pasteEvent();
+      await ok('açık dosya varken video yapıştırılmıyor', await until(() => toastHas(/yalnız fotoğraf yapıştırılabilir/), 3000) && K.state.annos.length === 0);
+      api.clipboardFiles = async () => [];
+      pasteEvent(new File([blob], 'image.png', { type: 'image/png' }));
+      const an = await until(() => K.state.annos[0], 5000);
+      await ok('açık dosyaya yapıştırılan fotoğraf daire içinde eklendi', an && an.type === 'image' && an.shape === 'circle' && an.w === an.h && K.state.file.endsWith('land.mp4'));
+      document.querySelector('.abar [data-k="square"]').click();
+      pasteEvent(new File([blob], 'image.png', { type: 'image/png' }));
+      const an2 = await until(() => K.state.annos[1], 5000);
+      await ok('son seçilen şekil kare olsa da yapıştırılan yine daire', an.shape === 'square' && an2 && an2.shape === 'circle');
+      await close();
+      pasteEvent(new File([blob], 'image.png', { type: 'image/png' }));
+      await ok('yapıştırılan ekran görüntüsü açıldı', await until(() => K.state.kind === 'photo' && K.state.info && K.state.info.width === 640, 8000) && K.state.pasted, K.state.file);
+      const next = await api.nextVersionPath({ input: K.state.file, suffix: '_kesit', ext: '.png' });
+      K.setRatio('1:1');
+      await ok('ekran görüntüsü geçici klasöre kaydedilmiyor, üstüne yazma kapalı', !next.includes('kesit-pano') && document.getElementById('btnOverwrite').disabled, next);
+      await close();
+      await copy(media('land.mp4'), work('ikinci land.mp4'));
+      api.clipboardFiles = async () => [work('ikinci land.mp4')];
+      await K.paste();
+      await ok('menüden yapıştırınca da açılıyor', K.state.info && K.state.file.endsWith('ikinci land.mp4'));
+      await close();
+      api.clipboardFiles = realFiles;
+    }
+
     // --- Fotoğraf: aç, kırp, görsel ekle, küçült, kaydet, üstüne kaydet, geri al ---
     {
       const c = document.createElement('canvas'); c.width = 1600; c.height = 1200;

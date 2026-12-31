@@ -12,6 +12,7 @@ NASIL KULLANILIR
 1. Videoya sağ tıkla > "Kesit ile düzenle". Ya da videoyu pencereye sürükle
    veya "Dosya aç" (Ctrl+O). Windows 11'de seçenek "Diğer seçenekleri göster"
    altındadır (ya da Shift + sağ tık).
+   Kopyaladığın video ya da fotoğrafı Ctrl+V ile de açabilirsin (açık dosya yokken).
 2. Başlangıç ve bitişi işaretle: I ve O tuşları ya da zaman çizelgesindeki
    altın renkli tutamaçlar. Süreyi kutulara elle de yazabilirsin (ör. 0:12,5).
 3. Kırpmak için videonun kenarlarından sürükle (serbest kırpma) ya da videonun
@@ -19,7 +20,7 @@ NASIL KULLANILIR
    konumla, kenar ve köşelerinden boyutlandır. Çift tık sıfırlar.
    Çizim: üstteki "Ok", "Daire" ya da "Dikdörtgen"i seçip videonun üzerinde sürükle
    (Shift ile tam daire ya da kare). "Görsel" ile bilgisayardan bir görsel seç, görsel dosyasını pencereye
-   sürükle ya da kopyaladığın görseli Ctrl+V ile yapıştır. Görsel seçiliyken altındaki
+   sürükle ya da kopyaladığın fotoğrafı Ctrl+V ile yapıştır (daire içinde eklenir). Görsel seçiliyken altındaki
    çubuktan şeklini (Orijinal, Kare, Daire) ve kırmızı çerçeveyi seç.
    "Yazı" ile Arial yazı ekle; rengini, kenarlığını, arka planını ve
    kalınlığını altındaki çubuktan seç, değiştirmek için çift tıkla. Çizimleri sürükleyerek taşı,
@@ -38,7 +39,8 @@ NASIL KULLANILIR
 
 FOTOĞRAF
 JPG, PNG, WebP, BMP ve AVIF fotoğraflar da açılır: sağ tıkla > "Kesit ile düzenle",
-pencereye sürükle ya da Ctrl+O. (HEIC ve GIF açılmaz.)
+pencereye sürükle, Ctrl+O ya da kopyalayıp Ctrl+V. (HEIC ve GIF açılmaz.)
+Yapıştırdığın ekran görüntüsü kaydedince Resimler klasörüne gider.
 - Kırpma: videodaki gibi, kenarlardan sürükle ya da "Kırp" ile oran seç.
 - Boyut küçültme: Kaydet'in yanındaki ok. "Kalite" dosyayı küçültür, "Çözünürlük"
   fotoğrafın enini ve boyunu düşürür. Altta kaydedilecek dosyanın boyutu yazar.
@@ -79,6 +81,7 @@ Home / End       başa / sona git
 P                sonucu önizle
 Ctrl+Z / Ctrl+Y  geri al / yinele
 Ctrl+O / Ctrl+W  dosya aç / kapat
+Ctrl+V           kopyaladığın video ya da fotoğrafı aç; açık dosya varsa fotoğrafı üstüne ekle
 Ctrl+S           kaydet (aynı klasöre yeni dosya, orijinal değişmez)
 Ctrl+Alt+S       orijinalin üstüne kaydet (hemen ardından geri alınabilir)
 Ctrl+Shift+S     farklı kaydet
