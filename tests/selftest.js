@@ -360,6 +360,8 @@
       document.querySelector('#segLevel [data-v="low"]').click();
       await ok('kodlama olmazsa boyut boş kalmıyor', await until(() => /hesaplanamadı/.test(document.getElementById('sumBytes').textContent), 5000));
       window.KesitPhoto.encode = realEncode;
+      document.getElementById('btnCopy').click();
+      await ok('kodlama bir kez olmadıysa kaydederken yeniden deneniyor', await until(() => toastHas(/Panoya kopyalandı/), 15000));
       document.querySelector('#segLevel [data-v="medium"]').click();
       await measured(/→/);
       K.setRatio('1:1');

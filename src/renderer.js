@@ -820,7 +820,7 @@
   }
   function photoResult() {
     const key = photoKey();
-    if (photoOut.key === key && photoOut.promise) return photoOut.promise;
+    if (photoOut.key === key && photoOut.promise && !(photoOut.val && photoOut.val.failed)) return photoOut.promise;
     clearTimeout(photoOut.timer);
     Object.assign(photoOut, { key, val: null });
     const p = photoOut.promise = encodePhoto();
