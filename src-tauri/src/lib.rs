@@ -21,6 +21,8 @@ use tauri_plugin_updater::UpdaterExt;
 const VIDEO_EXT: &[&str] = &[
     "mp4", "mov", "m4v", "mkv", "webm", "avi", "mts", "m2ts", "ts", "3gp", "wmv", "flv", "mpg", "mpeg",
 ];
+/// Kesit'in düzenleyebildiği fotoğraflar (src/photo.js FORMAT ile aynı)
+const PHOTO_EXT: &[&str] = &["jpg", "jpeg", "jfif", "png", "webp", "bmp", "avif"];
 
 struct AppState {
     jobs: Mutex<HashMap<u32, Arc<Mutex<Child>>>>,
@@ -91,13 +93,22 @@ fn file_from_args(args: &[String]) -> Option<String> {
         .map(|a| std::fs::canonicalize(a).map(|p| simplify(&p)).unwrap_or_else(|_| a.clone()))
 }
 
-/// Sağ tık menüsündeki "Kesit ile küçült": `--kucult=40` → Orta kalite (≈%40 küçük), orijinalin üstüne.
+/// Sağ tık menüsündeki "Kesit ile küçült": `--kucult=40` → Orta kalite (≈%40 küçük).
 fn shrink_from_args(args: &[String]) -> Option<u32> {
     args.iter()
         .skip(1)
         .find_map(|a| a.strip_prefix("--kucult="))
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|p| (1..=95).contains(p))
+}
+
+/// Sağ tık menüsündeki "Kesit ile uzantısını değiştir": `--uzanti=webp` (yalnız fotoğraf)
+fn convert_from_args(args: &[String]) -> Option<String> {
+    args.iter()
+        .skip(1)
+        .find_map(|a| a.strip_prefix("--uzanti="))
+        .filter(|f| matches!(*f, "jpg" | "png" | "webp" | "bmp"))
+        .map(str::to_string)
 }
 
 /// Windows'ta canonicalize'ın eklediği \\?\ önekini kaldırır.
@@ -429,12 +440,76 @@ async fn clipboard_copy_file(path: String) -> Result<(), String> {
     }
 }
 
+/// Panoya "dosya" olarak kopyalanmış yollar (Gezgin'de Ctrl+C); yoksa boş liste.
+#[tauri::command(async)] // pano meşgulse beklerken arayüz donmasın
+fn clipboard_files() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        #[link(name = "user32")]
+        extern "system" {
+            fn OpenClipboard(hwnd: isize) -> i32;
+            fn CloseClipboard() -> i32;
+            fn GetClipboardData(format: u32) -> isize;
+        }
+        #[link(name = "shell32")]
+        extern "system" {
+            fn DragQueryFileW(hdrop: isize, index: u32, buf: *mut u16, len: u32) -> u32;
+        }
+        const CF_HDROP: u32 = 15;
+        let mut out = Vec::new();
+        unsafe {
+            // Pano o anda başka bir programda açık olabilir: birkaç kez dener
+            let mut tries = 0;
+            while OpenClipboard(0) == 0 {
+                tries += 1;
+                if tries == 10 {
+                    return out;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let h = GetClipboardData(CF_HDROP);
+            if h != 0 {
+                for i in 0..DragQueryFileW(h, u32::MAX, std::ptr::null_mut(), 0) {
+                    let n = DragQueryFileW(h, i, std::ptr::null_mut(), 0);
+                    let mut buf = vec![0u16; n as usize + 1];
+                    let n = DragQueryFileW(h, i, buf.as_mut_ptr(), n + 1) as usize;
+                    out.push(std::ffi::OsString::from_wide(&buf[..n]).to_string_lossy().to_string());
+                }
+            }
+            CloseClipboard();
+        }
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        // Geliştirme: clipboard_copy_file'ın yazdığı dosya
+        std::fs::read_to_string(std::env::temp_dir().join("kesit-pano-son.txt")).map(|p| vec![p]).unwrap_or_default()
+    }
+}
+
+/// Pano klasöründeki dosyalar bir gün sonra silinir; onlardan üretilenler Resimler ya da Videolar'a kaydedilir.
+/// Başka bir yerdeki dosya için None (kendi klasörüne kaydedilir).
+#[tauri::command]
+fn clipboard_save_dir(app: AppHandle, path: String) -> Option<String> {
+    let p = Path::new(&path);
+    if !p.starts_with(clipboard_root()) {
+        return None;
+    }
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let dir = if PHOTO_EXT.contains(&ext.as_str()) { app.path().picture_dir() } else { app.path().video_dir() };
+    let dir = dir.or_else(|_| app.path().home_dir()).ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.to_string_lossy().to_string())
+}
+
 // ---------------- Pencereler ----------------
 
 #[derive(Serialize, Clone)]
 struct PendingFile {
     path: String,
     percent: Option<u32>,
+    format: Option<String>,
 }
 static PENDING: Mutex<Vec<PendingFile>> = Mutex::new(Vec::new());
 /// Sağ tık "Kesit ile küçült" ile gelen dosyalar: ana pencere açılmaz, küçük ilerleme çubuğu işler.
@@ -508,19 +583,14 @@ fn open_shrink_bar(app: &AppHandle) {
     let _ = b.build();
 }
 
-/// Gezgin'den gelen dosyayı uygun kuyruğa koyar: küçült → çubuk, değilse → ana pencere.
+/// Gezgin'den gelen dosyayı uygun kuyruğa koyar: küçült ya da uzantı değiştir → çubuk, değilse → ana pencere.
 fn queue_from_args(args: &[String]) -> Option<bool> {
     let f = file_from_args(args)?;
-    match shrink_from_args(args) {
-        Some(p) => {
-            SHRINK.lock().unwrap().push(PendingFile { path: f, percent: Some(p) });
-            Some(true)
-        }
-        None => {
-            PENDING.lock().unwrap().push(PendingFile { path: f, percent: None });
-            Some(false)
-        }
-    }
+    let (percent, format) = (shrink_from_args(args), convert_from_args(args));
+    let quiet = percent.is_some() || format.is_some();
+    let queue = if quiet { &SHRINK } else { &PENDING };
+    queue.lock().unwrap().push(PendingFile { path: f, percent, format });
+    Some(quiet)
 }
 
 #[tauri::command]
@@ -529,8 +599,10 @@ async fn pick_video(app: AppHandle) -> Option<String> {
         let mut d = app
             .dialog()
             .file()
-            .set_title("Video aç")
+            .set_title("Dosya aç")
+            .add_filter("Video ve fotoğraflar", &[VIDEO_EXT, PHOTO_EXT].concat())
             .add_filter("Videolar", VIDEO_EXT)
+            .add_filter("Fotoğraflar", PHOTO_EXT)
             .add_filter("Tüm dosyalar", &["*"]);
         if let Some(w) = app.get_webview_window("main") {
             d = d.set_parent(&w);
@@ -758,6 +830,11 @@ fn shrink_key(ext: &str) -> String {
 }
 
 #[cfg(windows)]
+fn convert_key(ext: &str) -> String {
+    format!(r"HKEY_CURRENT_USER\Software\Classes\SystemFileAssociations\.{ext}\shell\KesitUzanti")
+}
+
+#[cfg(windows)]
 const APP_ICON_ICO: &[u8] = include_bytes!("../icons/icon.ico");
 
 #[cfg(windows)]
@@ -876,7 +953,7 @@ foreach ($p in ($env:KESIT_LNKS -split "`n")) {
     let _ = hidden_command("ie4uinit.exe").arg("-show").status();
 }
 
-/// Videolara sağ tıklayınca "Kesit ile düzenle". Yönetici izni gerektirmez (HKCU).
+/// Video ve fotoğraflara sağ tıklayınca "Kesit ile düzenle". Yönetici izni gerektirmez (HKCU).
 #[cfg(windows)]
 fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
     let Ok(exe_path) = std::env::current_exe() else { return };
@@ -891,16 +968,29 @@ fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
         .unwrap_or_else(|| format!("{exe},0"));
     let esc = |s: &str| s.replace('\\', r"\\").replace('"', "\\\"");
     let mut txt = String::from("Windows Registry Editor Version 5.00\r\n\r\n");
-    for ext in VIDEO_EXT {
+    for ext in VIDEO_EXT.iter().chain(PHOTO_EXT) {
         let key = menu_key(ext);
         txt += &format!("[{key}]\r\n@=\"Kesit ile düzenle\"\r\n\"Icon\"=\"{}\"\r\n\r\n", esc(&icon_val));
         txt += &format!("[{key}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" \"%1\"")));
-        // "Kesit ile küçült" alt menüsü: dosyayı seçilen kalitede küçültüp orijinalin üstüne kaydeder
+        // "Kesit ile küçült" alt menüsü: dosyayı seçilen kalitede küçültür (üstüne mi, kopya mı: uygulamadaki ayar)
         let sub = shrink_key(ext);
         txt += &format!("[{sub}]\r\n\"MUIVerb\"=\"Kesit ile küçült\"\r\n\"Icon\"=\"{}\"\r\n\"SubCommands\"=\"\"\r\n\r\n", esc(&icon_val));
         for (i, (p, label)) in SHRINK_STEPS.iter().enumerate() {
             txt += &format!("[{sub}\\shell\\{i}]\r\n\"MUIVerb\"=\"{label}\"\r\n\r\n");
             txt += &format!("[{sub}\\shell\\{i}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" --kucult={p} \"%1\"")));
+        }
+        if !PHOTO_EXT.contains(ext) {
+            continue;
+        }
+        // "Kesit ile uzantısını değiştir" alt menüsü: fotoğrafı başka biçime çevirir (kendi biçimi listede yok)
+        let conv = convert_key(ext);
+        txt += &format!("[{conv}]\r\n\"MUIVerb\"=\"Kesit ile uzantısını değiştir\"\r\n\"Icon\"=\"{}\"\r\n\"SubCommands\"=\"\"\r\n\r\n", esc(&icon_val));
+        for (i, (f, label)) in [("jpg", "JPG"), ("png", "PNG"), ("webp", "WebP"), ("bmp", "BMP")].iter().enumerate() {
+            if f == ext || (*f == "jpg" && matches!(*ext, "jpeg" | "jfif")) {
+                continue;
+            }
+            txt += &format!("[{conv}\\shell\\{i}]\r\n\"MUIVerb\"=\"{label}\"\r\n\r\n");
+            txt += &format!("[{conv}\\shell\\{i}\\command]\r\n@=\"{}\"\r\n\r\n", esc(&format!("\"{exe}\" --uzanti={f} \"%1\"")));
         }
     }
     let file = temp_root.join("sag-tik.reg");
@@ -920,8 +1010,8 @@ fn register_context_menu(temp_root: &Path, data_dir: Option<&Path>) {
 
 #[cfg(windows)]
 fn unregister_context_menu() {
-    for ext in VIDEO_EXT {
-        for k in [menu_key(ext), shrink_key(ext)] {
+    for ext in VIDEO_EXT.iter().chain(PHOTO_EXT) {
+        for k in [menu_key(ext), shrink_key(ext), convert_key(ext)] {
             let key = k.replacen("HKEY_CURRENT_USER", "HKCU", 1);
             let _ = hidden_command("reg").args(["delete", key.as_str(), "/f"]).status();
         }
@@ -1087,7 +1177,7 @@ pub fn run() {
             ff_run, ff_kill, ff_capture,
             fs_exists, fs_stat, fs_write_base64, fs_write_text, fs_rename, fs_copy, fs_remove, fs_remove_dir, fs_mkdtemp, temp_root,
             trash_item, set_hidden, reveal, open_path, open_url,
-            clipboard_target, clipboard_copy_file, classic_menu_get, classic_menu_set, restart_explorer,
+            clipboard_target, clipboard_copy_file, clipboard_files, clipboard_save_dir, classic_menu_get, classic_menu_set, restart_explorer,
             take_pending, take_shrink, shrink_done, pick_video, pick_image, pick_save, update_check, update_install,
             get_settings, set_settings, set_zoom, set_titlebar, selftest_report
         ])

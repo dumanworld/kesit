@@ -2,6 +2,7 @@
 (() => {
   const api = window.kesit;
   const G = window.KesitGeometry;
+  const F = window.KesitPhoto;
   const $ = (id) => document.getElementById(id);
 
   // Tema: açık (varsayılan) ya da koyu; Görünüm menüsünden değişir, hatırlanır.
@@ -113,10 +114,12 @@
     btnAppMenu: $('btnAppMenu'), appMenu: $('appMenu')
   };
   const v = el.video;
+  const photo = $('photo');
 
   const RATIOS = { orig: null, free: null, '9:16': 9 / 16, '4:5': 4 / 5, '1:1': 1, '16:9': 16 / 9 };
 
   const state = {
+    kind: 'video', photoBlob: null, // kind: 'video' | 'photo'. Fotoğrafta resize yüzdedir (75, 50, 25)
     file: null, info: null, duration: 0, srcExt: '.mp4',
     inT: 0, outT: 0, now: 0, segs: [], cropEdit: false, cutEdit: false, // segs: kalacak parçalar [[başlangıç, bitiş], …], sıralı ve çakışmasız
     mode: 'keep', quality: 'precise', ratioKey: 'orig', crop: null, mute: false, resize: 0, level: 'orig', speed: 1, // level: Orijinal / Yüksek / Orta / Düşük / Çok düşük; resize: kısa kenar sınırı (0 = orijinal)
@@ -151,8 +154,11 @@
   const fps = () => (state.info && state.info.fps) || 30;
   const snap = (t) => clamp(Math.round(t * fps()) / fps(), 0, state.duration);
   const minGap = () => 1 / fps();
+  const isPhoto = () => state.kind === 'photo';
+  const extOf = (p) => (/\.[^./\\]+$/.exec(p) || [''])[0].toLowerCase();
 
   function videoDims() {
+    if (isPhoto()) return { vw: state.info.width, vh: state.info.height, va: state.info.width / state.info.height };
     const vw = v.videoWidth || (state.info && state.info.width) || 16;
     const vh = v.videoHeight || (state.info && state.info.height) || 9;
     return { vw, vh, va: vw / vh };
@@ -264,6 +270,7 @@
 
   async function confirmLeave() {
     if (asking) return false;
+    commitText();
     if (state.exporting) { toast('Kaydetme sürüyor. Bitmesini bekle ya da iptal et'); return false; }
     if (!hasUnsaved()) return true;
     v.pause();
@@ -279,6 +286,10 @@
   async function openFile(file) {
     if (!file || state.exporting) return;
     const token = ++state.loadToken;
+    const ext0 = extOf(file);
+    if (F.isPhoto(ext0)) return openPhoto(file, ext0, token);
+    if (F.isHeic(ext0)) { toast('HEIC fotoğraflar açılamıyor. Önce JPG yapıp tekrar dene', 'error'); return; }
+    if (ext0 === '.gif') { toast('GIF dosyaları açılamıyor', 'error'); return; }
     const r = await api.probe(file);
     if (token !== state.loadToken) return;
     if (!r.ok) { toast(r.error, 'error'); return; }
@@ -287,7 +298,9 @@
     state.proxyFor = null;
     hideStageMsg();
     cancelPreview();
+    setKind('video');
     state.file = r.file;
+    setPasted(r.pasted);
     state.info = r.info;
     state.fileSize = r.size || 0;
     state.duration = r.info.duration;
@@ -320,6 +333,74 @@
     renderAll();
     resetHistory();
     requestThumbs(token);
+  }
+
+  // Video ile fotoğraf arasında geçerken ayarlar taşınmaz (çözünürlük birinde piksel, öbüründe yüzde).
+  function setKind(kind) {
+    dropPhoto();
+    if (state.kind === kind) return;
+    state.kind = kind;
+    el.app.dataset.kind = kind;
+    setCutEdit(false);
+    Object.assign(state, { resize: 0, level: 'orig', speed: 1, mute: false, quality: 'precise', ratioKey: 'orig', crop: null });
+    el.optMute.checked = false;
+  }
+  // Yapıştırılan görsel geçici bir dosyadan açılır: üstüne kaydedilmez, yeni dosya Resimler'e (videoysa Videolar'a) gider
+  // Hareketli görsel hareketsiz kaydedildiği için onun da üstüne yazılmaz
+  function setPasted(on, animated = false) {
+    state.pasted = !!on;
+    state.noOverwrite = !!on || animated;
+    if (state.noOverwrite && saveMode === 'overwrite') saveMode = 'version';
+    renderSaveMode();
+    $('btnSaveVersion').querySelector('small').textContent = !on ? 'Aynı klasöre, orijinal değişmez' : isPhoto() ? 'Resimler klasörüne' : 'Videolar klasörüne';
+  }
+  function dropPhoto() {
+    if (photo.src) URL.revokeObjectURL(photo.src);
+    photo.removeAttribute('src');
+    photo.hidden = true;
+    state.photoBlob = null;
+    clearTimeout(photoOut.timer);
+    Object.assign(photoOut, { key: null, promise: null, val: null });
+  }
+  async function openPhoto(file, ext, token) {
+    const r = await api.openPhoto(file);
+    if (token !== state.loadToken) return;
+    if (!r.ok) { toast(r.error, 'error'); return; }
+    const url = URL.createObjectURL(r.blob);
+    const probe = new Image();
+    probe.src = url;
+    try { await probe.decode(); } catch (_) { /* aşağıda boyuttan anlaşılır */ }
+    if (token !== state.loadToken || !probe.naturalWidth) {
+      URL.revokeObjectURL(url);
+      if (token === state.loadToken) toast('Fotoğraf açılamadı. Dosya bozuk olabilir', 'error');
+      return;
+    }
+    api.cancelProxy();
+    state.proxyFor = null;
+    clearTimeout(state.loadTimer);
+    hideStageMsg();
+    cancelPreview();
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+    setKind('photo');
+    setPasted(r.pasted, r.animated);
+    photo.src = url;
+    photo.hidden = false;
+    // duration 1: fotoğraf tek parçalı 1 saniyelik video gibi durur; süreye bakan ortak kod (parçalar, Kaydet) değişmeden çalışır
+    Object.assign(state, {
+      file: r.file, photoBlob: r.blob, fileSize: r.blob.size, srcExt: ext, proxy: false,
+      info: { width: probe.naturalWidth, height: probe.naturalHeight, sar: 1, fps: 30, duration: 1, hdr: false, hasVideo: false, hasAudio: false },
+      duration: 1, inT: 0, outT: 1, segs: [[0, 1]], now: 0
+    });
+    clearAnnos();
+    el.app.dataset.state = 'loaded';
+    document.querySelectorAll('.fb-center').forEach((n) => { n.inert = false; });
+    $('fHdr').hidden = true; el.fProxy.hidden = true;
+    document.title = `${r.name} – Kesit`;
+    setRatio(state.ratioKey, false);
+    renderAll();
+    resetHistory();
   }
 
   function loadVideo(url, isProxy) {
@@ -410,7 +491,7 @@
   }
   // Oynat düğmesi kesilmiş hâli oynatır: yalnızca tutulan parçalar, aradaki boşluklar atlanır.
   function playResult(from) {
-    if (!state.info || !state.segs.length) return;
+    if (!state.info || isPhoto() || !state.segs.length) return;
     const sg = state.segs, end = 0.03;
     let start = from;
     const inSeg = sg.find(([a, b]) => start >= a && start < b - end);
@@ -424,7 +505,7 @@
     v.play().then(() => { state.preview = pv; }).catch(() => {});
   }
   function togglePlay() {
-    if (!state.info) return;
+    if (!state.info || isPhoto()) return;
     if (v.paused || v.ended) playResult(state.now);
     else v.pause();
   }
@@ -671,6 +752,7 @@
     }
     el.ruler.replaceChildren(frag, $('rulerHover'));
   }
+  const photoOut = { key: null, promise: null, val: null, timer: null };
   const SAVE_MODES = {
     version: { item: 'btnSaveVersion', run: () => doExport('version'), title: 'Yeni dosya olarak kaydet: aynı klasöre, orijinal değişmez (Ctrl S)' },
     overwrite: { item: 'btnOverwrite', run: () => doExport(true), title: 'Orijinalin üstüne kaydet: kaydettikten hemen sonra geri alınabilir' },
@@ -687,7 +769,7 @@
   function renderSaveMode() {
     const ico = document.querySelector(`#${SAVE_MODES[saveMode].item} .mi-ico`);
     $('btnExportIcon').replaceChildren(ico ? ico.cloneNode(true) : '');
-    el.btnExport.title = SAVE_MODES[saveMode].title;
+    el.btnExport.title = state.pasted && saveMode === 'version' ? `Yeni dosya olarak kaydet: ${isPhoto() ? 'Resimler' : 'Videolar'} klasörüne (Ctrl S)` : SAVE_MODES[saveMode].title;
     Object.entries(SAVE_MODES).forEach(([k, m]) => $(m.item).classList.toggle('current', k === saveMode));
   }
   renderSaveMode();
@@ -726,8 +808,66 @@
     else if (compressed() && !busy && !grows && sample.short) worse = ' · Video zaten sıkıştırılmış, daha az küçülecek';
     $('outOptNote').textContent = `${dims}${spd}${busy ? ' · boyut hesaplanıyor…' : est ? ` · ≈ ${fmtBytes(est)}` : ''}${grows ? ' · Bu video zaten küçük, sıkıştırmak büyütür' : ''}${worse}`;
   }
+  // ---------- Fotoğraf: sonuç arka planda gerçekten kodlanır; gösterilen boyut kaydedilecek dosyanın boyutudur ----------
+  const photoKey = () => JSON.stringify([state.loadToken, state.crop, state.resize, state.level, state.annos]);
+  function encodePhoto(format) {
+    const annos = state.annos.map((a) => ({ ...a })), key = photoKey();
+    return Promise.all(annos.filter((a) => a.src).map((a) => getImg(a.src).decode().catch(() => {}))).then(() => F.encode({
+      img: photo, blob: state.photoBlob, src: F.FORMAT[state.srcExt], ext: state.srcExt, info: state.info,
+      crop: state.crop, scale: state.resize, level: state.level, draw: annos.length ? (ctx) => drawScene(ctx, annos) : null,
+      format, stop: () => !format && photoOut.key !== key
+    }));
+  }
+  function photoResult() {
+    const key = photoKey();
+    if (photoOut.key === key && photoOut.promise) return photoOut.promise;
+    clearTimeout(photoOut.timer);
+    Object.assign(photoOut, { key, val: null });
+    const p = photoOut.promise = encodePhoto();
+    const done = (val) => { if (photoOut.promise === p) { photoOut.val = val; renderSummary(); } };
+    p.then(done, () => done({ failed: true }));
+    return p;
+  }
+  function renderPhotoSummary() {
+    const edits = hasEdits(), key = photoKey();
+    const res = edits && photoOut.key === key ? photoOut.val : null;
+    if (edits && photoOut.key !== key) {
+      clearTimeout(photoOut.timer);
+      photoOut.timer = setTimeout(function go() {
+        if (state.cropDrag || state.adrag) { photoOut.timer = setTimeout(go, 300); return; }
+        if (isPhoto() && state.info && hasEdits() && !state.exporting) photoResult();
+      }, 350);
+    }
+    const src = F.FORMAT[state.srcExt];
+    // Üstüne yazmak için çıktı aynı biçimde kalmalı (ölçüm gelene kadar tahmin)
+    const over = !state.noOverwrite && src === (res && res.format ? res.format : F.outFormat(src, state.level, false));
+    if (res && !over && saveMode === 'overwrite') { saveMode = 'version'; renderSaveMode(); }
+    const d = F.dims(state.info, state.crop, state.resize);
+    const size = !edits ? state.fileSize : res && res.blob ? res.blob.size : 0;
+    const busy = edits && !res;
+    const bytes = busy ? 'boyut hesaplanıyor…' : size ? fmtBytes(size) : '';
+    el.sumSize.textContent = `${d.w}×${d.h}`;
+    $('sumBytes').textContent = bytes;
+    $('sumState').textContent = ''; el.sumFlags.textContent = '';
+    $('btnExportLabel').textContent = 'Kaydet';
+    el.btnExport.disabled = (saveMode !== 'saveas' && !edits) || (saveMode === 'overwrite' && !over);
+    el.btnSaveAs.disabled = $('btnSaveMenu').disabled = $('btnCopy').disabled = false;
+    $('btnCopy').title = 'Panoya kopyala (Ctrl Shift C)';
+    $('btnSaveVersion').disabled = !edits;
+    $('btnOverwrite').disabled = !edits || !over;
+    $('btnOverwrite').title = over || state.noOverwrite ? '' : `${state.srcExt.slice(1).toUpperCase()} başka biçimde kaydedilecek, orijinalin üstüne yazılamaz`;
+    document.querySelectorAll('#segScale button').forEach((b) => { b.disabled = false; b.setAttribute('aria-checked', String(+b.dataset.v === state.resize)); });
+    document.querySelectorAll('#segLevel button').forEach((b) => { b.disabled = false; b.setAttribute('aria-checked', String(b.dataset.v === state.level)); });
+    const change = res && res.blob && !res.kept ? `${fmtBytes(state.fileSize)} → ${bytes}` : bytes;
+    const extra = res && res.kept && src === 'png' ? ' · Bu PNG kalite düşürerek küçülmüyor, çözünürlüğünü düşür'
+      : res && res.kept ? ' · Fotoğraf zaten sıkıştırılmış, daha fazla küçülmüyor'
+      : res && res.blob && res.format !== src ? ` · ${res.format.toUpperCase()} olarak kaydedilir` : '';
+    $('outOptNote').textContent = `${d.w}×${d.h}${change ? ` · ${change}` : ''}${extra}`;
+    scheduleCommit();
+  }
   function renderSummary() {
     if (!state.info) return;
+    if (isPhoto()) { renderPhotoSummary(); return; }
     const q = effectiveQuality();
     const dur = outputDuration();
     el.sumDur.textContent = (q === 'fast' ? '≈ ' : '') + fmtTime(dur);
@@ -740,7 +880,8 @@
     $('sumState').textContent = ''; // Kaan: "Değişiklik yok" yazmasın (pasif Kaydet zaten belli ediyor)
     el.btnSaveAs.disabled = dur < 0.05;
     $('btnSaveMenu').disabled = dur < 0.05;
-    $('btnSaveVersion').disabled = $('btnOverwrite').disabled = dur < 0.05 || !edits;
+    $('btnSaveVersion').disabled = dur < 0.05 || !edits;
+    $('btnOverwrite').disabled = $('btnSaveVersion').disabled || state.noOverwrite;
     scheduleSample();
     const est = estimateSize();
     const busy = measuring();
@@ -1015,7 +1156,7 @@
       const c0 = state.crop, x0 = (W - c0.w * w) / 2, y0 = (H - c0.h * h) / 2;
       el.viewport.style.clipPath = `inset(${y0}px ${W - x0 - c0.w * w}px ${H - y0 - c0.h * h}px ${x0}px round 2px)`;
     } else el.viewport.style.clipPath = '';
-    Object.assign(v.style, focus
+    for (const media of [v, photo]) Object.assign(media.style, focus
       ? { left: `${left}px`, top: `${top}px`, width: `${w}px`, height: `${h}px` }
       : { left: '', top: '', width: '', height: '' });
     Object.assign(el.frameLayer.style, {
@@ -1237,7 +1378,7 @@
     layoutFrame();
   }
   function setCutEdit(on) {
-    on = !!on && !!state.info;
+    on = !!on && !!state.info && !isPhoto();
     if (state.cutEdit === on) return;
     state.cutEdit = on;
     if (on && state.tool) setTool(state.tool);
@@ -1344,13 +1485,14 @@
   el.optMute.addEventListener('change', () => { state.mute = el.optMute.checked; renderAll(); });
 
 
-  // ---------- Çizimler: ok, daire, yapıştırılan yuvarlak görsel ----------
+  // ---------- Çizimler: ok, daire, dikdörtgen, yapıştırılan yuvarlak görsel ----------
   // Koordinatlar videonun piksel uzayında tutulur (state.info.width × height); böylece kaydederken
   // aynı çizim fonksiyonu tam çözünürlükte saydam bir PNG üretir ve ffmpeg bunu kareye bindirir.
   const RED = '#ff3b30';
   const imgCache = new Map();
   const annoCanvas = $('annoCanvas'), annoHandles = $('annoHandles');
   let annoSeq = 0;
+  let editing = null; // düzenlenen yazının kopyası
   state.annos = [];
   state.sel = null;
   state.tool = null;
@@ -1381,19 +1523,51 @@
     ctx.strokeStyle = RED; ctx.lineWidth = sw;
     ctx.beginPath(); ctx.ellipse((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
   }
-  function drawImageCircle(ctx, a, sw) {
-    const im = getImg(a.src);
-    const bw = Math.max(sw, Math.round(a.r * 0.06));
+  function drawRect(ctx, a, sw) {
+    ctx.strokeStyle = RED; ctx.lineWidth = sw; ctx.lineJoin = 'round';
+    ctx.strokeRect(Math.min(a.x1, a.x2), Math.min(a.y1, a.y2), Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1));
+  }
+  // Görsel: shape 'orig' (kendi şekli) | 'square' | 'circle'; frame: kırmızı çerçeve. Kare ve dairede görsel ortadan kırpılıp doldurulur.
+  function drawImageAnno(ctx, a, sw) {
+    const im = getImg(a.src), circle = a.shape === 'circle';
+    const x = a.cx - a.w / 2, y = a.cy - a.h / 2;
+    const path = (d) => {
+      ctx.beginPath();
+      if (circle) ctx.arc(a.cx, a.cy, a.w / 2 - d, 0, Math.PI * 2); else ctx.rect(x + d, y + d, a.w - 2 * d, a.h - 2 * d);
+    };
+    ctx.imageSmoothingQuality = 'high';
     ctx.save();
-    ctx.beginPath(); ctx.arc(a.cx, a.cy, a.r, 0, Math.PI * 2); ctx.clip();
+    if (a.shape !== 'orig') { path(0); ctx.clip(); }
     if (im.complete && im.naturalWidth) {
-      const s = Math.max((2 * a.r) / im.naturalWidth, (2 * a.r) / im.naturalHeight);
+      const s = Math.max(a.w / im.naturalWidth, a.h / im.naturalHeight);
       const w = im.naturalWidth * s, h = im.naturalHeight * s;
       ctx.drawImage(im, a.cx - w / 2, a.cy - h / 2, w, h);
-    } else { ctx.fillStyle = '#1b1b1d'; ctx.fill(); }
+    }
     ctx.restore();
-    ctx.strokeStyle = RED; ctx.lineWidth = bw;
-    ctx.beginPath(); ctx.arc(a.cx, a.cy, a.r - bw / 2, 0, Math.PI * 2); ctx.stroke();
+    if (!a.frame) return;
+    const bw = Math.min(Math.max(sw, Math.round(Math.min(a.w, a.h) * 0.03)), Math.min(a.w, a.h) / 4);
+    ctx.strokeStyle = RED; ctx.lineWidth = bw; ctx.lineJoin = 'miter';
+    path(bw / 2); ctx.stroke();
+  }
+  // Yazı: Arial, satırlar ortalı, (cx, cy) yazının ortası. stroke: kenarlık rengi, box: arka plan rengi (yoksa null)
+  const TEXT_LINE = 1.2, TEXT_STROKE = 0.16, TEXT_RADIUS = 0.18; // yazı boyunun katı; kenarlığın yarısı harfin altında kalır
+  const textFont = (a) => `${a.bold ? '700' : '400'} ${a.size}px Arial, "Liberation Sans", sans-serif`;
+  const textCtx = document.createElement('canvas').getContext('2d');
+  function textBox(a) {
+    const lines = a.text.split('\n');
+    textCtx.font = textFont(a);
+    const tw = Math.max(a.size * 0.3, ...lines.map((l) => textCtx.measureText(l).width)), th = lines.length * a.size * TEXT_LINE;
+    const lw = a.stroke ? a.size * TEXT_STROKE : 0, px = a.box ? a.size * 0.35 : 0, py = a.box ? a.size * 0.12 : 0;
+    return { lines, tw, th, py, w: tw + lw + px * 2, h: th + py * 2 };
+  }
+  function drawText(ctx, a) {
+    const { lines, w, h } = textBox(a);
+    const each = (draw) => lines.forEach((l, i) => draw(l, a.cx, a.cy + (i - (lines.length - 1) / 2) * a.size * TEXT_LINE));
+    if (a.box) { ctx.fillStyle = a.box; ctx.beginPath(); ctx.roundRect(a.cx - w / 2, a.cy - h / 2, w, h, a.size * TEXT_RADIUS); ctx.fill(); }
+    ctx.font = textFont(a); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // Önce bütün kenarlıklar: alt satırınki üst satırın harflerini örtmesin
+    if (a.stroke) { ctx.strokeStyle = a.stroke; ctx.lineWidth = a.size * TEXT_STROKE; ctx.lineJoin = 'round'; each((l, x, y) => ctx.strokeText(l, x, y)); }
+    ctx.fillStyle = a.color; each((l, x, y) => ctx.fillText(l, x, y));
   }
   function drawScene(ctx, list) {
     const sw = strokeW();
@@ -1401,7 +1575,9 @@
       ctx.save();
       if (a.type === 'arrow') drawArrow(ctx, a, sw);
       else if (a.type === 'ellipse') drawEllipse(ctx, a, sw);
-      else if (a.type === 'image') drawImageCircle(ctx, a, sw);
+      else if (a.type === 'rect') drawRect(ctx, a, sw);
+      else if (a.type === 'image') drawImageAnno(ctx, a, sw);
+      else if (a.type === 'text') drawText(ctx, a);
       ctx.restore();
     }
   }
@@ -1423,15 +1599,20 @@
     if (!state.info) return;
     const s = annoCanvas.width / state.info.width;
     ctx.setTransform(s, 0, 0, s, 0, 0);
-    drawScene(ctx, state.annos);
+    drawScene(ctx, editing ? state.annos.filter((a) => a.id !== editing.id) : state.annos); // düzenlenen yazı kutuda görünür
     renderHandles();
+    placeTextEdit();
   }
 
   function bbox(a) {
-    if (a.type === 'image') return { x1: a.cx - a.r, y1: a.cy - a.r, x2: a.cx + a.r, y2: a.cy + a.r };
+    if (a.type === 'image' || a.type === 'text') {
+      const { w, h } = a.type === 'text' ? textBox(a) : a;
+      return { x1: a.cx - w / 2, y1: a.cy - h / 2, x2: a.cx + w / 2, y2: a.cy + h / 2 };
+    }
     return { x1: Math.min(a.x1, a.x2), y1: Math.min(a.y1, a.y2), x2: Math.max(a.x1, a.x2), y2: Math.max(a.y1, a.y2) };
   }
   function renderHandles() {
+    const act = document.activeElement, focused = act && act.closest('.abar') ? act.dataset.k : null; // klavyeyle basılan düğmede odak kalsın
     annoHandles.replaceChildren();
     const a = state.annos.find((x) => x.id === state.sel);
     if (!a || !state.info) return;
@@ -1453,11 +1634,146 @@
       annoHandles.appendChild(box);
     }
     if (a.type === 'arrow') { put('ahandle', a.x1, a.y1, 'p1'); put('ahandle', a.x2, a.y2, 'p2'); }
-    else if (a.type === 'ellipse') { put('ahandle', b.x1, b.y1, 'nw'); put('ahandle', b.x2, b.y1, 'ne'); put('ahandle', b.x1, b.y2, 'sw'); put('ahandle', b.x2, b.y2, 'se'); }
-    else { put('ahandle', a.cx + a.r * Math.SQRT1_2, a.cy + a.r * Math.SQRT1_2, 'r'); }
+    else { put('ahandle', b.x1, b.y1, 'nw'); put('ahandle', b.x2, b.y1, 'ne'); put('ahandle', b.x1, b.y2, 'sw'); put('ahandle', b.x2, b.y2, 'se'); }
     const del = put('adel', b.x2 + 14 / k, b.y1 - 14 / k);
-    del.type = 'button'; del.textContent = '×'; del.title = 'Sil (Delete)'; del.setAttribute('aria-label', 'Çizimi sil');
+    del.type = 'button'; del.textContent = '×'; del.title = 'Sil (Delete)'; del.setAttribute('aria-label', a.type === 'image' ? 'Görseli sil' : a.type === 'text' ? 'Yazıyı sil' : 'Çizimi sil');
+    if ((a.type === 'image' || a.type === 'text') && !state.adrag) renderAnnoBar(a, b, k, focused);
   }
+
+  // ---------- Seçili görselin ve yazının altındaki küçük seçenek çubuğu ----------
+  const SHAPES = [['orig', 'Orijinal', 'Kendi şekli'], ['square', 'Kare', 'Kare içinde'], ['circle', 'Daire', 'Daire içinde']];
+  const TEXT_COLORS = [['#ffffff', 'Beyaz'], ['#000000', 'Siyah'], [RED, 'Kırmızı'], ['#ffd60a', 'Sarı'], ['#0a84ff', 'Mavi']];
+  // Son seçilen biçim yeni eklenenlerde de kullanılır
+  const annoPrefs = { shape: 'circle', frame: true, color: '#ffffff', bold: false, stroke: null, box: null };
+  try { Object.assign(annoPrefs, JSON.parse(localStorage.getItem('kesit.anno') || '{}')); } catch (_) { /* depolama yok */ }
+  function setAnnoPref(a, patch) {
+    if (patch.shape && patch.shape !== a.shape) Object.assign(a, shapeSize(a.src, patch.shape, Math.min(a.w, a.h)));
+    Object.assign(a, patch);
+    Object.assign(annoPrefs, patch);
+    try { localStorage.setItem('kesit.anno', JSON.stringify(annoPrefs)); } catch (_) { /* depolama yok */ }
+    annosChanged();
+  }
+  // Kısa kenar aynı kalır; çok uzun görsel kareye sığacak kadar küçülür
+  function shapeSize(src, shape, side) {
+    if (shape !== 'orig') return { w: side, h: side };
+    const im = getImg(src), ar = im.naturalWidth / im.naturalHeight || 1, { W, H } = vdim();
+    const w = ar >= 1 ? side * ar : side, h = ar >= 1 ? side : side / ar;
+    const k = Math.min(1, (W * 0.9) / w, (H * 0.9) / h);
+    return { w: w * k, h: h * k };
+  }
+  function renderAnnoBar(a, b, k, focused) {
+    const bar = document.createElement('div');
+    bar.className = 'abar';
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', a.type === 'image' ? 'Görsel seçenekleri' : 'Yazı seçenekleri');
+    let row = bar;
+    const add = (key, label, title, on, run, cls) => {
+      const n = document.createElement('button');
+      n.type = 'button'; n.dataset.k = key; n.title = title;
+      if (cls) { n.className = cls; n.style.setProperty('--sw', label); n.setAttribute('aria-label', title); } else n.textContent = label;
+      if (on !== null) n.setAttribute('aria-pressed', String(on));
+      n.addEventListener('click', (e) => { if (e.detail > 0) n.blur(); run(); });
+      row.append(n);
+    };
+    const sep = () => row.append(document.createElement('i'));
+    if (a.type === 'image') {
+      for (const [v0, label, title] of SHAPES) add(v0, label, title, a.shape === v0, () => setAnnoPref(a, { shape: v0 }));
+      sep();
+      add('frame', 'Kırmızı çerçeve', 'Kırmızı çerçeveyi aç ya da kapat', !!a.frame, () => setAnnoPref(a, { frame: !a.frame }));
+    } else {
+      // Üç satır: yazının, kenarlığın ve arka planın rengi
+      bar.classList.add('rows');
+      const colors = (prop, label) => {
+        row = document.createElement('div');
+        const s = document.createElement('span');
+        s.textContent = label; row.append(s); bar.append(row);
+        for (const [hex, name] of TEXT_COLORS) add(prop + hex, hex, `${label}: ${name}`, a[prop] === hex, () => setAnnoPref(a, { [prop]: hex }), 'asw');
+        sep();
+        if (prop !== 'color') add(`${prop}-yok`, 'Yok', `${label}: Yok`, !a[prop], () => setAnnoPref(a, { [prop]: null }));
+      };
+      colors('stroke', 'Kenarlık');
+      colors('box', 'Arka plan');
+      colors('color', 'Yazı');
+      bar.prepend(row);
+      add('bold', 'Kalın', 'Kalın yazı', !!a.bold, () => setAnnoPref(a, { bold: !a.bold }));
+      add('edit', 'Düzenle', 'Yazıyı değiştir (çift tıkla)', null, () => editText(a));
+    }
+    annoHandles.append(bar);
+    // Altta yer yoksa üste, orada da yoksa görünen alanın içine
+    const hr = annoHandles.getBoundingClientRect(), vr = el.viewport.getBoundingClientRect(), z = hr.width / annoHandles.clientWidth || 1;
+    let L = (vr.left - hr.left) / z, T = (vr.top - hr.top) / z, R = (vr.right - hr.left) / z, B = (vr.bottom - hr.top) / z;
+    if (el.viewport.classList.contains('crop-focus')) {
+      const c = state.crop, cw = annoHandles.clientWidth, ch = annoHandles.clientHeight;
+      L = Math.max(L, c.x * cw); T = Math.max(T, c.y * ch); R = Math.min(R, (c.x + c.w) * cw); B = Math.min(B, (c.y + c.h) * ch);
+    }
+    const w = bar.offsetWidth, h = bar.offsetHeight, gap = 12;
+    let y = b.y2 * k + gap;
+    if (y + h > B) y = b.y1 * k - gap - h;
+    if (y < T) y = B - h - 4;
+    bar.style.left = `${Math.max(L, Math.min(R - w, ((b.x1 + b.x2) / 2) * k - w / 2))}px`;
+    bar.style.top = `${y}px`;
+    if (focused) { const n = [...bar.querySelectorAll('button')].find((x) => x.dataset.k === focused); if (n) n.focus({ preventScroll: true }); }
+  }
+
+  // ---------- Yazı düzenleme: kutu, yazının tam üstünde aynı boyda durur ----------
+  const textEdit = $('textEdit');
+  function placeTextEdit() {
+    if (!editing || !state.info) return;
+    const a = { ...editing, text: textEdit.value }, k = annoCanvas.clientWidth / vdim().W, t = textBox(a);
+    Object.assign(textEdit.style, {
+      left: `${parseFloat(annoCanvas.style.left) + a.cx * k}px`, top: `${parseFloat(annoCanvas.style.top) + a.cy * k}px`,
+      width: `${t.tw * k + a.size * k * 0.7 + 8}px`, height: `${t.th * k}px`, padding: `${t.py * k}px 0`,
+      background: a.box || '', borderRadius: a.box ? `${a.size * k * TEXT_RADIUS}px` : '',
+      webkitTextStroke: a.stroke ? `${a.size * k * TEXT_STROKE}px ${a.stroke}` : '',
+      fontSize: `${a.size * k}px`, fontWeight: a.bold ? 700 : 400, lineHeight: TEXT_LINE, color: a.color
+    });
+  }
+  function editText(a) { // a: var olan yazı ya da yeni taslak (henüz listede değil)
+    commitText();
+    commitHistory(); // yazı değişikliği kendi başına bir geri alma adımı olsun
+    editing = { ...a };
+    state.sel = null;
+    textEdit.value = a.text;
+    textEdit.hidden = false;
+    drawAnnos();
+    textEdit.focus({ preventScroll: true });
+    textEdit.select();
+  }
+  function addText() {
+    if (!state.info || state.exporting) return;
+    if (state.tool) setTool(state.tool);
+    setCropEdit(false);
+    v.pause();
+    const c = F.dims(state.info, state.crop, 0).c;
+    editText({ id: ++annoSeq, type: 'text', text: '', cx: c.x + c.w / 2, cy: c.y + c.h / 2, size: Math.max(12, Math.round(Math.min(c.w, c.h) * 0.09)), color: annoPrefs.color, bold: annoPrefs.bold, stroke: annoPrefs.stroke, box: annoPrefs.box });
+  }
+  function commitText(cancel) {
+    if (!editing) return;
+    const a = { ...editing, text: textEdit.value.replace(/\s+$/, '') };
+    editing = null;
+    textEdit.hidden = true;
+    if (!cancel) {
+      const i = state.annos.findIndex((x) => x.id === a.id);
+      if (!a.text.trim()) { if (i >= 0) state.annos.splice(i, 1); }
+      else if (i >= 0) state.annos[i] = a; else state.annos.push(a);
+    }
+    state.sel = state.annos.some((x) => x.id === a.id) ? a.id : null;
+    if (state.info) { annosChanged(); if (!cancel) commitHistory(); }
+  }
+  textEdit.addEventListener('input', placeTextEdit);
+  textEdit.addEventListener('blur', () => commitText());
+  textEdit.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); commitText(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { commitText(); return; } // yazı bitsin, kaydetme kısayolu çalışsın
+    e.stopPropagation();
+  });
+  for (const t of ['paste', 'click', 'dblclick', 'pointerdown']) textEdit.addEventListener(t, (e) => e.stopPropagation());
+  $('btnText').addEventListener('click', (e) => { if (e.detail > 0) e.currentTarget.blur(); addText(); });
+  el.viewport.addEventListener('dblclick', (e) => {
+    if (!state.info || e.target.closest('.abar, .adel, .ahandle')) return;
+    const hit = hitTest(toVideo(e));
+    if (hit && hit.type === 'text') { e.stopPropagation(); editText(hit); }
+  }, true);
 
   function toVideo(e) {
     const r = annoCanvas.getBoundingClientRect();
@@ -1479,7 +1795,13 @@
         const b = bbox(a), rx = (b.x2 - b.x1) / 2 + p.tol, ry = (b.y2 - b.y1) / 2 + p.tol;
         const nx = (p.x - (b.x1 + b.x2) / 2) / rx, ny = (p.y - (b.y1 + b.y2) / 2) / ry;
         if (nx * nx + ny * ny <= 1) return a;
-      } else if (Math.hypot(p.x - a.cx, p.y - a.cy) <= a.r) return a;
+      } else if (a.type === 'rect') {
+        const b = bbox(a);
+        if (p.x >= b.x1 - p.tol && p.x <= b.x2 + p.tol && p.y >= b.y1 - p.tol && p.y <= b.y2 + p.tol) return a;
+      } else if (a.type === 'text' || (a.type === 'image' && a.shape !== 'circle')) {
+        const b = bbox(a);
+        if (p.x >= b.x1 && p.x <= b.x2 && p.y >= b.y1 && p.y <= b.y2) return a;
+      } else if (Math.hypot(p.x - a.cx, p.y - a.cy) <= a.w / 2) return a;
     }
     return null;
   }
@@ -1503,6 +1825,7 @@
   }
   // Görseli en fazla 1600 px'e küçültüp PNG veri adresine çevirir
   function blobToDataUrl(blob) {
+    if (isPhoto()) return Promise.resolve(URL.createObjectURL(blob)); // fotoğrafta tam çözünürlük gerekir
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(blob);
       const im = new Image();
@@ -1518,52 +1841,63 @@
       im.src = url;
     });
   }
-  // Panodaki görseli okur: önce web pano API'si, olmazsa ana süreç
+  // Menüden yapıştırınca panodaki görseli okur (Ctrl+V'de görsel yapıştırma olayından gelir)
   async function readClipboardImage() {
     try {
       const items = await navigator.clipboard.read();
       for (const it of items) {
         const type = it.types.find((t) => t.startsWith('image/'));
-        if (type) return await blobToDataUrl(await it.getType(type));
+        if (type) return await it.getType(type);
       }
     } catch (_) { /* izin yok ya da görsel yok */ }
-    const r = await api.clipboardImage().catch(() => null);
-    return r ? r.dataUrl : null;
+    return null;
   }
-  function addImage(src) {
-    const { W, H } = vdim();
-    const a = { id: ++annoSeq, type: 'image', cx: W / 2, cy: H / 2, r: Math.round(Math.min(W, H) * 0.16), src };
-    getImg(a.src);
+  async function addImage(src, shape = annoPrefs.shape) {
+    const token = state.loadToken, im = getImg(src);
+    try { await im.decode(); } catch (_) { /* aşağıda boyuttan anlaşılır */ }
+    if (!im.naturalWidth) throw new Error('Görsel okunamadı');
+    if (token !== state.loadToken) return;
+    commitText();
+    // Görünen alanın (kırpma varsa onun) ortasına
+    const c = F.dims(state.info, state.crop, 0).c, { frame } = annoPrefs;
+    const a = { id: ++annoSeq, type: 'image', cx: c.x + c.w / 2, cy: c.y + c.h / 2, ...shapeSize(src, shape, Math.min(c.w, c.h) * 0.32), shape, frame, src };
     state.annos.push(a);
     state.sel = a.id;
     if (state.tool) setTool(state.tool);
     annosChanged();
   }
-  async function pasteImage() {
-    if (!state.info) return;
-    const src = await readClipboardImage();
-    if (!src) { toast('Panoda görsel yok; bir görseli kopyalayıp tekrar dene', 'error'); return; }
-    addImage(src);
+  // Yapıştır: açık dosya yoksa kopyalanan video ya da fotoğraf açılır, varsa fotoğraf daire içinde üstüne eklenir.
+  async function paste(blob = null) {
+    if (state.exporting || asking || updating) return;
+    const token = state.loadToken, open = !!state.info;
+    const path = ((await api.clipboardFiles().catch(() => [])) || [])[0];
+    if (!path && !blob) blob = await readClipboardImage();
+    if (token !== state.loadToken || state.exporting || asking) return; // bu arada başka dosya açıldı
+    if (!path && !blob) { toast(open ? 'Kopyalanmış fotoğraf yok. Bir fotoğrafı kopyalayıp tekrar dene' : 'Kopyalanmış video ya da fotoğraf yok. Birini kopyalayıp tekrar dene', 'error'); return; }
+    if (!open) {
+      try { await openFile(path || await api.saveClipboardImage(blob)); }
+      catch (_) { toast('Kopyalanan fotoğraf açılamadı', 'error'); }
+      return;
+    }
+    if (path && !blob && !F.isPhoto(extOf(path))) { toast('Açık dosyanın üstüne yalnız fotoğraf yapıştırılabilir. Kopyaladığın videoyu açmak için önce bunu kapat (Ctrl W)', 'error'); return; }
+    try { await addImage(await blobToDataUrl(blob || await api.readImage(path)), 'circle'); }
+    catch (_) { toast('Kopyalanan fotoğraf eklenemedi', 'error'); }
   }
   // Ctrl+V: tarayıcının yapıştırma olayı (izin gerektirmez, ekran görüntüleri dahil)
-  document.addEventListener('paste', async (e) => {
-    if (!state.info || state.exporting) return;
+  document.addEventListener('paste', (e) => {
     if (e.target && e.target.tagName === 'INPUT' && e.target.type === 'text') return; // süre kutusuna metin yapıştırma
-    const items = [...((e.clipboardData && e.clipboardData.items) || [])];
-    const item = items.find((i) => i.kind === 'file' && i.type.startsWith('image/'));
-    if (!item) { e.preventDefault(); pasteImage(); return; }
     e.preventDefault();
-    try { addImage(await blobToDataUrl(item.getAsFile())); }
-    catch (_) { toast('Panodaki görsel okunamadı', 'error'); }
+    const item = [...((e.clipboardData && e.clipboardData.items) || [])].find((i) => i.kind === 'file' && i.type.startsWith('image/'));
+    paste(item ? item.getAsFile() : null);
   });
-  function clearAnnos() { state.annos = []; state.sel = null; state.adrag = null; if (state.tool) setTool(state.tool); drawAnnos(); }
+  function clearAnnos() { commitText(true); state.annos = []; state.sel = null; state.adrag = null; if (state.tool) setTool(state.tool); drawAnnos(); }
 
   document.querySelectorAll('.tool[data-tool]').forEach((b) => b.addEventListener('click', (e) => { if (e.detail > 0) b.blur(); setTool(b.dataset.tool); }));
   // Bilgisayardan görsel: Görsel düğmesi ya da görsel dosyasını pencereye bırakmak
   async function addImageFile(path) {
     if (state.exporting) return;
-    if (!state.info) { toast('Görsel eklemek için önce bir video aç', 'error'); return; }
-    try { addImage(await blobToDataUrl(await api.readImage(path))); }
+    if (!state.info) { toast('Görsel eklemek için önce bir video ya da fotoğraf aç', 'error'); return; }
+    try { await addImage(await blobToDataUrl(await api.readImage(path))); }
     catch (_) { toast('Görsel açılamadı. PNG, JPG ya da WebP bir dosya dene', 'error'); }
   }
   async function pickImage() {
@@ -1571,11 +1905,32 @@
     const p = await api.pickImage();
     if (p) addImageFile(p);
   }
+  // Pencereye bırakılan görsel: hiçbir şey açık değilse fotoğraf olarak açılır, açıksa üstüne eklenir (tek tıkla fotoğraf olarak açılabilir)
+  async function dropImage(path) {
+    if (state.exporting || asking) return;
+    if (!state.info) { requestOpen(path); return; }
+    const n = state.annos.length;
+    await addImageFile(path);
+    if (state.annos.length <= n || !F.isPhoto(extOf(path))) return;
+    const id = state.annos[state.annos.length - 1].id;
+    toast('Görsel üstüne eklendi', 'ok', [{ label: 'Eklemek yerine aç', fn: () => {
+      hideToast('closed');
+      if (state.annos.some((a) => a.id === id)) { state.sel = id; deleteSelected(); }
+      requestOpen(path);
+    } }]);
+  }
   $('btnPaste').addEventListener('click', (e) => { if (e.detail > 0) e.currentTarget.blur(); setCropEdit(false); pickImage(); });
 
   // Videonun üzerindeki basışlar: önce çizim katmanı bakar (yakalama evresi); işi yoksa kadraja / oynatmaya geçer.
   el.viewport.addEventListener('pointerdown', (e) => {
-    if (!state.info || e.button !== 0 || e.target.closest('.ahandle, .adel')) return;
+    if (!state.info || e.button !== 0 || e.target.closest('.ahandle, .adel, .abar, .textedit')) return;
+    if (editing) { // yazı kutusunun dışına basmak yalnızca yazıyı bitirir
+      commitText();
+      state.annoClickGuard = true;
+      e.stopPropagation();
+      e.preventDefault();
+      return;
+    }
     const p = toVideo(e);
     if (!p.inside) return;
     if (state.tool) {
@@ -1608,7 +1963,8 @@
     el.viewport.setPointerCapture(e.pointerId);
   });
   annoHandles.addEventListener('click', (e) => {
-    if (e.target.closest('.adel')) { e.stopPropagation(); deleteSelected(); }
+    e.stopPropagation(); // tutamaç ve çubuk tıklamaları videoyu oynatmasın
+    if (e.target.closest('.adel')) deleteSelected();
   });
 
   el.viewport.addEventListener('pointermove', (e) => {
@@ -1621,24 +1977,31 @@
     const cx = clamp(p.x, 0, W), cy = clamp(p.y, 0, H);
     if (d.mode === 'draw') {
       a.x2 = cx; a.y2 = cy;
-      if (a.type === 'ellipse' && e.shiftKey) { // tam daire
+      if (a.type !== 'arrow' && e.shiftKey) { // tam daire ya da kare
         const s = Math.max(Math.abs(a.x2 - a.x1), Math.abs(a.y2 - a.y1));
         a.x2 = a.x1 + Math.sign(a.x2 - a.x1 || 1) * s; a.y2 = a.y1 + Math.sign(a.y2 - a.y1 || 1) * s;
       }
     } else if (d.mode === 'move') {
       const dx = p.x - d.sx, dy = p.y - d.sy, o = d.o;
-      if (a.type === 'image') { a.cx = clamp(o.cx + dx, 0, W); a.cy = clamp(o.cy + dy, 0, H); }
+      if (a.type === 'image' || a.type === 'text') { a.cx = clamp(o.cx + dx, 0, W); a.cy = clamp(o.cy + dy, 0, H); }
       else { a.x1 = o.x1 + dx; a.x2 = o.x2 + dx; a.y1 = o.y1 + dy; a.y2 = o.y2 + dy; }
     } else if (d.mode === 'handle') {
       const o = d.o;
       if (a.type === 'arrow') { if (d.h === 'p1') { a.x1 = cx; a.y1 = cy; } else { a.x2 = cx; a.y2 = cy; } }
-      else if (a.type === 'image') { a.r = Math.max(16, Math.hypot(p.x - o.cx, p.y - o.cy)); }
+      else if (a.type === 'image' || a.type === 'text') { // karşı köşe sabit, oran korunur
+        const b = bbox(o), w0 = b.x2 - b.x1, h0 = b.y2 - b.y1;
+        const sx = d.h.includes('w') ? -1 : 1, sy = d.h.includes('n') ? -1 : 1;
+        const ax = sx < 0 ? b.x2 : b.x1, ay = sy < 0 ? b.y2 : b.y1;
+        const k = Math.max(((p.x - ax) * sx) / w0, ((p.y - ay) * sy) / h0, (p.tol * 1.5) / Math.min(w0, h0));
+        a.cx = ax + (sx * w0 * k) / 2; a.cy = ay + (sy * h0 * k) / 2;
+        if (a.type === 'text') a.size = o.size * k; else { a.w = o.w * k; a.h = o.h * k; }
+      }
       else {
         const b = bbox(o);
         let x1 = b.x1, y1 = b.y1, x2 = b.x2, y2 = b.y2;
         if (d.h.includes('w')) x1 = cx; else x2 = cx;
         if (d.h.includes('n')) y1 = cy; else y2 = cy;
-        if (e.shiftKey) { // karşı köşe sabit, tam daire
+        if (e.shiftKey) { // karşı köşe sabit, tam daire ya da kare
           const s = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
           if (d.h.includes('w')) x1 = x2 - s; else x2 = x1 + s;
           if (d.h.includes('n')) y1 = y2 - s; else y2 = y1 + s;
@@ -1660,7 +2023,7 @@
         : Math.abs(a.x2 - a.x1) < tiny || Math.abs(a.y2 - a.y1) < tiny;
       if (small) state.annos = state.annos.filter((x) => x !== a);
       else {
-        if (a.type === 'ellipse') Object.assign(a, bbox(a));
+        if (a.type !== 'arrow') Object.assign(a, bbox(a));
         state.sel = a.id;
       }
       setTool(state.tool); // tek seferlik: çizimden sonra seçim kipine dön
@@ -1786,6 +2149,7 @@
     }, 450);
   }
   function estimateSize() {
+    if (isPhoto()) return state.fileSize || 0;
     if (!state.info || !state.fileSize || !state.duration) return 0;
     const picture = !!(state.crop || state.resize || state.annos.length || sped());
     if (compressed() && !measuring() && sample.keep && !picture) return state.fileSize * (outputDuration() / state.duration); // orijinal kalitede kalır
@@ -1837,7 +2201,10 @@
     const toClipboard = overwrite === 'clipboard';
     const asVersion = overwrite === 'version';
     if (toClipboard || asVersion) overwrite = false;
+    commitText();
     if (!state.info || state.exporting) return;
+    if (overwrite && state.noOverwrite) overwrite = false; // yerini sorar
+    if (isPhoto()) return savePhoto(toClipboard ? 'clipboard' : asVersion ? 'version' : overwrite ? 'overwrite' : 'saveas');
     if ((overwrite || asVersion) && !hasEdits()) { toast('Kaydedilecek değişiklik yok'); return; }
     if (outputDuration() < 0.05) { toast('Çıktıda kalacak bir bölüm yok, başlangıç ve bitişi kontrol et', 'error'); return; }
     const quality = effectiveQuality();
@@ -1929,6 +2296,69 @@
       toast(`Kaydedilemedi. ${r.error}`, 'error');
     }
     return !!r.ok;
+  }
+  // mode: 'version' | 'overwrite' | 'saveas' | 'clipboard'
+  async function savePhoto(mode) {
+    const file = state.file, edits = hasEdits();
+    if ((mode === 'version' || mode === 'overwrite') && !edits) { toast('Kaydedilecek değişiklik yok'); return false; }
+    state.exporting = true;
+    $('exTitle').textContent = mode === 'clipboard' ? 'Panoya hazırlanıyor' : 'Kaydediliyor';
+    el.exLabel.textContent = 'Hazırlanıyor'; el.exPct.textContent = ''; el.exBar.style.transform = 'scaleX(1)';
+    el.btnCancel.hidden = true;
+    focusBeforeSave = document.activeElement;
+    el.exportModal.hidden = false;
+    setBackgroundInert(true);
+    let r = null, out = null, error = null;
+    try {
+      // Değişiklik yoksa orijinal dosya; WebP, AVIF ve BMP yine de JPG ya da PNG'ye çevrilir
+      out = edits || !F.canKeep(F.FORMAT[state.srcExt]) ? await photoResult() : { blob: state.photoBlob, ext: state.srcExt, kept: true };
+      if (mode === 'overwrite' && F.FORMAT[out.ext] !== F.FORMAT[state.srcExt]) throw new Error('Bu fotoğraf başka biçimde kaydedilecek, orijinalin üstüne yazılamaz. Yeni dosya olarak kaydet.');
+      let output = file;
+      if (mode === 'clipboard') output = await api.clipboardTarget({ input: file, ext: out.ext });
+      else if (mode === 'version') output = await api.nextVersionPath({ input: file, suffix: '_kesit', ext: out.ext });
+      else if (mode === 'saveas') {
+        output = await api.saveDialog({ input: file, suffix: '_kesit', ext: out.ext, kind: 'photo' });
+        // Elle başka bir uzantı yazıldıysa dosya gerçekten o biçimde kaydedilir
+        const ext = output ? extOf(output) : '', f = F.FORMAT[ext];
+        if (output && f !== F.FORMAT[out.ext]) {
+          if (F.canKeep(f)) out = await encodePhoto(f);
+          else output = await api.nextVersionPath({ input: f ? output : `${output}.x`, suffix: '', ext: out.ext }); // .webp yazılsa da JPG/PNG; var olan dosyanın üstüne yazmaz
+        }
+      }
+      if (!output) r = { canceled: true };
+      else if (mode === 'overwrite' && out.kept) r = { ok: true, unchanged: true };
+      else r = await api.savePhoto({ blob: out.blob, input: file, output, overwrite: mode === 'overwrite' });
+    } catch (e) { error = (e && e.message) || String(e); }
+    state.exporting = false;
+    el.exportModal.hidden = true;
+    el.btnCancel.hidden = false;
+    setBackgroundInert(false);
+    restoreFocusAfterSave();
+    if (r && r.canceled) return false;
+    if (error || !r.ok) { toast(`Kaydedilemedi. ${error || r.error}`, 'error'); return false; }
+    if (mode === 'clipboard') return finishCopy(r.output);
+    if (r.unchanged) {
+      state.level = 'orig';
+      renderAll();
+      toast('Fotoğraf zaten sıkıştırılmış, orijinal değişmedi');
+      return true;
+    }
+    const size = fmtBytes(out.blob.size);
+    if (mode === 'overwrite') {
+      state.level = 'orig'; state.resize = 0; state.ratioKey = 'orig'; // aynı küçültme ve kırpma ikinci kez uygulanmasın
+      await openFile(file);
+      toast(`Kaydedildi (${size})`, 'ok', [
+        { label: 'Geri al', primary: true, fn: () => undoSave(file) },
+        { label: 'Klasörde göster', fn: () => api.showInFolder(file) }
+      ], 15000, (reason) => commitSave(reason));
+      return true;
+    }
+    markSaved();
+    toast(`Kaydedildi: ${r.output.split(/[\\/]/).pop()} (${size})`, 'ok', [
+      { label: 'Klasörde göster', fn: () => api.showInFolder(r.output) },
+      { label: 'Aç', fn: () => api.openPath(r.output) }
+    ]);
+    return true;
   }
   api.onExportProgress(({ p, label }) => {
     const n = Math.round(clamp(p, 0, 1) * 100);
@@ -2024,7 +2454,7 @@
   saveMenu.addEventListener('click', (e) => { if (e.target.closest('.mitem')) closeSaveMenu(false); }, true);
   document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.save-wrap')) closeSaveMenu(false); });
   saveMenu.addEventListener('keydown', (e) => {
-    const items = [...saveMenu.querySelectorAll('.mitem:not(:disabled), .seg button[aria-checked="true"]')];
+    const items = [...saveMenu.querySelectorAll('.mitem:not(:disabled), .seg button[aria-checked="true"]')].filter((n) => n.offsetParent);
     const seg = document.activeElement && document.activeElement.closest('.seg');
     const i = items.indexOf(seg ? seg.querySelector('[aria-checked="true"]') : document.activeElement);
     if (seg && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
@@ -2047,7 +2477,7 @@
   }, true);
   onClick($('btnSaveVersion'), () => { setSaveMode('version'); doExport('version'); });
   onClick($('btnOverwrite'), () => { setSaveMode('overwrite'); doExport(true); });
-  for (const [id, key, conv] of [['segRes', 'resize', Number], ['segLevel', 'level', String]]) {
+  for (const [id, key, conv] of [['segRes', 'resize', Number], ['segScale', 'resize', Number], ['segLevel', 'level', String]]) {
     $(id).addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b || b.disabled || !state.info) return;
@@ -2128,6 +2558,8 @@
     if (ctrl && !e.altKey && (k === 'z' || e.code === 'KeyZ')) { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if (ctrl && !e.altKey && (k === 'y' || e.code === 'KeyY')) { e.preventDefault(); redo(); return; }
     if (ctrl || e.altKey) return;
+    // Fotoğrafta oynatma, gezinme ve kesme tuşları işlemez
+    if (isPhoto() && !['Delete', 'Backspace', 'Escape'].includes(e.key)) return;
 
     if (e.key === ' ' || e.key === 'Enter') {
       if (onControl) return; // odaklanmış butonu çalıştır
@@ -2170,7 +2602,7 @@
     const f = e.dataTransfer.files && e.dataTransfer.files[0];
     if (!f) return;
     const p = api.pathForFile(f);
-    if (p) openFile(p); else toast('Bu öğe açılamadı, bir video dosyası sürükle', 'error');
+    if (p) openFile(p); else toast('Bu öğe açılamadı, bir video ya da fotoğraf sürükle', 'error');
   });
 
   // ---------- Pencere ----------
@@ -2183,7 +2615,7 @@
   ro.observe(el.track);
 
   api.onOpenFile((p) => requestOpen(p));
-  api.onOpenImage((p) => addImageFile(p));
+  api.onOpenImage((p) => dropImage(p));
   api.onBeforeClose(() => confirmLeave());
   api.onZoomChanged((z) => toast(`Yakınlaştırma %${Math.round(z * 100)}`, 'ok', [], 1600));
   // Gezgin'den gelen dosyalar (açılışta ve Kesit açıkken): Rust kuyruğundan alınır, hiçbiri kaybolmaz
@@ -2214,6 +2646,7 @@
     hideStageMsg();
     if (state.tool) setTool(state.tool);
     clearAnnos();
+    setKind('video');
     Object.assign(state, { file: null, info: null, duration: 0, inT: 0, outT: 0, segs: [], cropEdit: false, cutEdit: false, now: 0, crop: null, mode: 'keep', proxy: false });
     el.track.classList.remove('cutting');
     el.app.dataset.state = 'empty';
@@ -2301,8 +2734,8 @@
     for (const [what, keys] of [
       ['Oynat, durdur', 'Boşluk'], ['Parçanın başı, sonu', 'I  O'], ['Bir kare, bir saniye', '←  →  Shift'],
       ['Başa, sona', 'Home  End'], ['Sonucu önizle', 'P'], ['Geri al, yinele', 'Ctrl Z  Ctrl Y'],
-      ['Video aç, kapat', 'Ctrl O  Ctrl W'], ['Kaydet, farklı kaydet', 'Ctrl S  Ctrl Shift S'],
-      ['Panoya kopyala', 'Ctrl Shift C'], ['Görsel yapıştır', 'Ctrl V'], ['Seçili çizimi sil', 'Delete'], ['Yakınlaştır, uzaklaştır', 'Ctrl +  Ctrl −  Ctrl 0'],
+      ['Dosya aç, kapat', 'Ctrl O  Ctrl W'], ['Kaydet, farklı kaydet', 'Ctrl S  Ctrl Shift S'],
+      ['Panoya kopyala', 'Ctrl Shift C'], ['Yapıştır', 'Ctrl V'], ['Seçili çizimi sil', 'Delete'], ['Yakınlaştır, uzaklaştır', 'Ctrl +  Ctrl −  Ctrl 0'],
       ['Menü', 'Alt  F10']
     ]) {
       const dt = document.createElement('dt'); dt.textContent = what;
@@ -2315,7 +2748,7 @@
   async function showAbout() {
     const ver = await api.appVersion().catch(() => '');
     const box = document.createElement('div');
-    const p1 = document.createElement('p'); p1.textContent = `Sürüm ${ver}. Videoyu hızlıca kes, kırp, üzerine çiz.`;
+    const p1 = document.createElement('p'); p1.textContent = `Sürüm ${ver}. Videoyu hızlıca kes, kırp, üzerine çiz. Fotoğrafı kırp, küçült, üstüne görsel ekle.`;
     const p2 = document.createElement('p'); p2.textContent = 'Video işleme için FFmpeg (GPL) kullanılır.';
     box.append(p1, p2);
     showInfo('Kesit', box);
@@ -2337,19 +2770,27 @@
     ], 20000);
   }
 
+  // ---------- Sağ tık menüsü (küçült, uzantısını değiştir): orijinalin üstüne mi, kopya mı? ----------
+  // Küçültme çubuğu (kucult.js) aynı depolamadan okur
+  const shrinkCopy = () => { try { return localStorage.getItem('kesit.kucult') === 'copy'; } catch (_) { return false; } };
+  function setShrinkCopy(on) {
+    try { localStorage.setItem('kesit.kucult', on ? 'copy' : 'overwrite'); } catch (_) { toast('Ayar kaydedilemedi', 'error'); return; }
+    toast(on ? 'Sağ tık menüsü artık kopyasını oluşturacak, orijinal değişmeyecek' : 'Sağ tık menüsü artık orijinalin üstüne kaydedecek', 'ok');
+  }
+
   // ---------- Uygulama menüsü (sol üst) ----------
   const hasFile = () => !!state.info && !state.exporting;
   const MENU = [
     { label: 'Dosya', items: [
-      { label: 'Video aç…', keys: 'Ctrl O', run: openDialog },
+      { label: 'Dosya aç…', keys: 'Ctrl O', run: openDialog },
       { label: 'Kaydet', keys: 'Ctrl S', run: () => doExport('version'), on: () => hasFile() && hasEdits() && outputDuration() >= 0.05 },
-      { label: 'Orijinalin üstüne kaydet', keys: 'Ctrl Alt S', run: () => doExport(true), on: () => hasFile() && hasEdits() && outputDuration() >= 0.05 },
+      { label: 'Orijinalin üstüne kaydet', keys: 'Ctrl Alt S', run: () => doExport(true), on: () => hasFile() && !state.noOverwrite && hasEdits() && outputDuration() >= 0.05 },
       { label: 'Farklı kaydet…', keys: 'Ctrl Shift S', run: () => doExport(false), on: () => hasFile() && outputDuration() >= 0.05 },
       { label: 'Panoya kopyala', keys: 'Ctrl Shift C', run: copyToClipboard, on: () => hasFile() && outputDuration() >= 0.05 && estimateSize() <= CLIP_MAX },
-      { label: 'Bu kareyi PNG olarak kaydet…', run: saveFrame, on: hasFile },
+      { video: true, label: 'Bu kareyi PNG olarak kaydet…', run: saveFrame, on: hasFile },
       '-',
       { label: 'Klasörde göster', run: () => api.showInFolder(state.file), on: hasFile },
-      { label: 'Videoyu kapat', keys: 'Ctrl W', run: closeFile, on: hasFile },
+      { label: 'Videoyu kapat', photoLabel: 'Fotoğrafı kapat', keys: 'Ctrl W', run: closeFile, on: hasFile },
       '-',
       { label: 'Çıkış', keys: 'Alt F4', run: () => api.quit() }
     ] },
@@ -2357,16 +2798,17 @@
       { label: 'Geri al', keys: 'Ctrl Z', run: undo, on: () => hasFile() && canUndo() },
       { label: 'Yinele', keys: 'Ctrl Y', run: redo, on: () => hasFile() && canRedo() },
       '-',
-      { label: 'Parçanın başını buraya al', keys: 'I', run: () => setIn(), on: hasFile },
-      { label: 'Parçanın sonunu buraya al', keys: 'O', run: () => setOut(), on: hasFile },
-      { label: 'Kesimleri sıfırla', run: () => { state.segs = [[0, state.duration]]; renderAll(); }, on: () => hasFile() && !(state.segs.length === 1 && state.segs[0][0] === 0 && state.segs[0][1] === state.duration) },
+      { video: true, label: 'Parçanın başını buraya al', keys: 'I', run: () => setIn(), on: hasFile },
+      { video: true, label: 'Parçanın sonunu buraya al', keys: 'O', run: () => setOut(), on: hasFile },
+      { video: true, label: 'Kesimleri sıfırla', run: () => { state.segs = [[0, state.duration]]; renderAll(); }, on: () => hasFile() && !(state.segs.length === 1 && state.segs[0][0] === 0 && state.segs[0][1] === state.duration) },
       '-',
-      { label: 'Hızlı ve kayıpsız kaydet', check: () => effectiveQuality() === 'fast', on: () => hasFile() && !el.optFast.disabled,
+      { video: true, label: 'Hızlı ve kayıpsız kaydet', check: () => effectiveQuality() === 'fast', on: () => hasFile() && !el.optFast.disabled,
         hint: 'Yeniden kodlamaz; kesim birkaç kare kayabilir. Kırpma, çözünürlük, kalite ya da çizim varken kullanılamaz',
         run: () => { el.optFast.checked = !el.optFast.checked; el.optFast.dispatchEvent(new Event('change')); } },
       '-',
       { label: 'Görsel ekle…', run: pickImage, on: hasFile },
-      { label: 'Görseli yapıştır', keys: 'Ctrl V', run: pasteImage, on: hasFile },
+      { label: 'Yazı ekle', run: addText, on: hasFile },
+      { label: 'Yapıştır', keys: 'Ctrl V', run: () => paste(), on: () => !state.exporting },
       { label: 'Kırpmayı sıfırla', run: resetCrop, on: () => hasFile() && !!state.crop },
       { label: 'Çizimleri temizle', run: () => { clearAnnos(); annosChanged(); }, on: () => hasFile() && state.annos.length > 0 }
     ] },
@@ -2380,8 +2822,12 @@
       ...(api.isWindows ? [{ label: 'Saydam pencere', check: () => micaOn && micaSupported, on: () => micaSupported, run: toggleMica, hint: "Pencere zemini Windows 11 akrilik bulanıklığıyla yarı saydam olur (yalnız Windows 11)" }] : []),
       { label: 'Yalnız kırpılan alanı göster', check: () => !!state.cropView, on: () => hasFile() && !!state.crop, run: toggleCropView, hint: 'Kırpılan kısım pencereyi doldurur' },
       '-',
-      { label: 'Sonucu önizle', keys: 'P', run: previewResult, on: hasFile },
+      { video: true, label: 'Sonucu önizle', keys: 'P', run: previewResult, on: hasFile },
       ...(api.isWindows ? ['-', { label: 'Klasik sağ tık menüsü', check: () => classicMenu, run: toggleClassicMenu }] : [])
+    ] },
+    { label: 'Sağ tık menüsü', items: [
+      { label: 'Orijinalin üstüne kaydet', check: () => !shrinkCopy(), run: () => setShrinkCopy(false), hint: "Eski dosya Geri Dönüşüm Kutusu'na gider" },
+      { label: 'Kopyasını oluştur', check: shrinkCopy, run: () => setShrinkCopy(true), hint: 'Aynı klasöre yeni dosya kaydedilir, orijinal değişmez' }
     ] },
     { label: 'Yardım', items: [
       { label: 'Klavye kısayolları', run: showKeys },
@@ -2433,9 +2879,16 @@
     const sub = g.querySelector('.am-sub');
     sub.querySelectorAll('.mitem').forEach((b) => {
       b.disabled = !!(b._item.on && !b._item.on());
+      b.hidden = !!b._item.video && isPhoto();
+      b.firstChild.textContent = (isPhoto() && b._item.photoLabel) || b._item.label;
       if (b._item.check) b.setAttribute('aria-checked', String(!!b._item.check()));
     });
-    if (focusFirst) { const f = sub.querySelector('.mitem:not(:disabled)'); if (f) f.focus(); }
+    // Gizlenen öğelerin arkasında art arda ya da sonda ayraç kalmasın
+    let sep = null, any = false;
+    for (const n of sub.children) {
+      if (n.classList.contains('msep')) { n.hidden = true; if (any) sep = n; } else if (!n.hidden) { if (sep) sep.hidden = false; sep = null; any = true; }
+    }
+    if (focusFirst) { const f = sub.querySelector('.mitem:not(:disabled):not([hidden])'); if (f) f.focus(); }
   }
   function closeSubs() {
     el.appMenu.querySelectorAll('.am-sub').forEach((x) => { x.hidden = true; });
@@ -2467,7 +2920,7 @@
   el.appMenu.addEventListener('keydown', (e) => {
     const cur = document.activeElement;
     const inSub = cur && cur.closest('.am-sub');
-    const list = [...(inSub ? inSub : el.appMenu).querySelectorAll(inSub ? '.mitem:not(:disabled)' : '.am-parent')];
+    const list = [...(inSub ? inSub : el.appMenu).querySelectorAll(inSub ? '.mitem:not(:disabled):not([hidden])' : '.am-parent')];
     const i = list.indexOf(cur);
     const move = (d) => { const n = list[(i + d + list.length) % list.length]; if (n) n.focus(); };
     if (e.key === 'ArrowDown') { e.preventDefault(); move(1); }
@@ -2554,5 +3007,5 @@
   setTimeout(() => checkUpdate(false), 4000);
 
   // Test kancası (yalnızca geliştirme sırasında kullanılır)
-  window.__kesit = { state, copyToClipboard, estimateSize, openFile, requestOpen, addImageFile, hasUnsaved, closeFile, openAppMenu, setIn, setOut, seekTo, setRatio };
+  window.__kesit = { state, paste, copyToClipboard, estimateSize, addText, openFile, requestOpen, addImageFile, dropImage, photoOut, hasUnsaved, closeFile, openAppMenu, setIn, setOut, seekTo, setRatio };
 })();

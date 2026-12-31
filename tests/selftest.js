@@ -262,7 +262,7 @@
     // --- Menü ve videoyu kapat ---
     K.openAppMenu(false);
     const groups = [...document.querySelectorAll('#appMenu .am-parent')].map((b) => b.textContent.trim());
-    await ok('menü: Dosya, Düzen, Görünüm, Yardım', groups.join(',') === 'Dosya,Düzen,Görünüm,Yardım', groups);
+    await ok('menü: Dosya, Düzen, Görünüm, Sağ tık menüsü, Yardım', groups.join(',') === 'Dosya,Düzen,Görünüm,Sağ tık menüsü,Yardım', groups);
     document.querySelector('#appMenu .am-parent').click();
     const closeItem = [...document.querySelectorAll('#appMenu .am-sub .mitem')].find((b) => b.textContent.startsWith('Videoyu kapat'));
     await ok('Dosya > Videoyu kapat açık', closeItem && !closeItem.disabled);
@@ -272,6 +272,131 @@
     await ok('video kapandı, boş ekrana döndü', await until(() => document.getElementById('app').dataset.state === 'empty' && !K.state.info && document.title === 'Kesit', 3000));
     await ok('boşken geri al kapalı', document.getElementById('btnUndo').disabled);
     await ok('geliştirme sürümünde güncelleme denetimi kapalı', (await api.checkUpdate()) === null);
+
+    // --- Yapıştır: açık dosya yokken açar, varken fotoğrafı daire içinde ekler ---
+    {
+      const c = document.createElement('canvas'); c.width = 640; c.height = 480;
+      const g = c.getContext('2d'); g.fillStyle = '#2a7'; g.fillRect(0, 0, 640, 480);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+      const pasteEvent = (file) => {
+        const dt = new DataTransfer();
+        if (file) dt.items.add(file);
+        document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      };
+      const close = async () => {
+        const p = K.closeFile();
+        if (await until(askOpen, 500)) document.getElementById('askDiscard').click();
+        await p;
+      };
+      const realFiles = api.clipboardFiles;
+      const copied = await api.copyFileToClipboard(work('land.mp4'));
+      const listed = await api.clipboardFiles();
+      await ok('kopyalanan dosyanın yolu panodan okundu', copied.ok && listed.length === 1 && P.same(listed[0], work('land.mp4')), listed);
+      pasteEvent();
+      await ok('yapıştırınca kopyalanan video açıldı', await until(() => K.state.kind === 'video' && K.state.info && K.state.file.endsWith('land.mp4'), 8000) && !K.state.pasted);
+      pasteEvent();
+      await ok('açık dosya varken video yapıştırılmıyor', await until(() => toastHas(/yalnız fotoğraf yapıştırılabilir/), 3000) && K.state.annos.length === 0);
+      api.clipboardFiles = async () => [];
+      pasteEvent(new File([blob], 'image.png', { type: 'image/png' }));
+      const an = await until(() => K.state.annos[0], 5000);
+      await ok('açık dosyaya yapıştırılan fotoğraf daire içinde eklendi', an && an.type === 'image' && an.shape === 'circle' && an.w === an.h && K.state.file.endsWith('land.mp4'));
+      document.querySelector('.abar [data-k="square"]').click();
+      pasteEvent(new File([blob], 'image.png', { type: 'image/png' }));
+      const an2 = await until(() => K.state.annos[1], 5000);
+      await ok('son seçilen şekil kare olsa da yapıştırılan yine daire', an.shape === 'square' && an2 && an2.shape === 'circle');
+      await close();
+      pasteEvent(new File([blob], 'image.png', { type: 'image/png' }));
+      await ok('yapıştırılan ekran görüntüsü açıldı', await until(() => K.state.kind === 'photo' && K.state.info && K.state.info.width === 640, 8000) && K.state.pasted, K.state.file);
+      const next = await api.nextVersionPath({ input: K.state.file, suffix: '_kesit', ext: '.png' });
+      K.setRatio('1:1');
+      await ok('ekran görüntüsü geçici klasöre kaydedilmiyor, üstüne yazma kapalı', !next.includes('kesit-pano') && document.getElementById('btnOverwrite').disabled, next);
+      await close();
+      await copy(media('land.mp4'), work('ikinci land.mp4'));
+      api.clipboardFiles = async () => [work('ikinci land.mp4')];
+      await K.paste();
+      await ok('menüden yapıştırınca da açılıyor', K.state.info && K.state.file.endsWith('ikinci land.mp4'));
+      await close();
+      api.clipboardFiles = realFiles;
+    }
+
+    // --- Hareketli PNG: hareketsiz kaydedileceği için üstüne yazılamaz ---
+    {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      c.getContext('2d').fillRect(0, 0, 40, 40);
+      const b = Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]), (x) => x.charCodeAt(0));
+      // IHDR'den hemen sonra (33. bayt) acTL parçası; CRC'si hesaplanır
+      const body = [0x61, 0x63, 0x54, 0x4c, 0, 0, 0, 1, 0, 0, 0, 0];
+      let crc = ~0;
+      for (const x of body) { crc ^= x; for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0); }
+      crc = ~crc >>> 0;
+      const apng = [...b.slice(0, 33), 0, 0, 0, 8, ...body, crc >>> 24, (crc >>> 16) & 255, (crc >>> 8) & 255, crc & 255, ...b.slice(33)];
+      await invoke('fs_write_base64', { path: work('hareketli.png'), data: btoa(String.fromCharCode(...apng)) });
+      await K.openFile(work('hareketli.png'));
+      K.setRatio('16:9');
+      await until(() => K.photoOut.val, 5000);
+      await ok('hareketli PNG üstüne kaydedilemiyor', K.state.info && K.state.noOverwrite && !K.state.pasted && !document.getElementById('btnSaveVersion').disabled && document.getElementById('btnOverwrite').disabled);
+      const p = K.closeFile();
+      if (await until(askOpen, 500)) document.getElementById('askDiscard').click();
+      await p;
+    }
+
+    // --- Fotoğraf: aç, kırp, görsel ekle, küçült, kaydet, üstüne kaydet, geri al ---
+    {
+      const c = document.createElement('canvas'); c.width = 1600; c.height = 1200;
+      const g = c.getContext('2d');
+      for (let i = 0; i < 4000; i++) { g.fillStyle = `hsl(${(i * 47) % 360} 60% ${30 + (i % 40)}%)`; g.fillRect((i * 137) % 1600, (i * 71) % 1200, 60, 40); }
+      await invoke('fs_write_base64', { path: work('foto.jpg'), data: c.toDataURL('image/jpeg', 0.97).split(',')[1] });
+      const size0 = (await invoke('fs_stat', { path: work('foto.jpg') })).size;
+      await K.dropImage(work('foto.jpg'));
+      const opened = await until(() => K.state.kind === 'photo' && K.state.info && K.state.info.width === 1600, 8000);
+      await ok('fotoğraf bırakınca açıldı', opened && document.getElementById('timeline').offsetParent === null);
+      const measured = (re) => until(() => { const n = document.getElementById('outOptNote').textContent; return re.test(n) && !/hesaplanıyor/.test(n) ? n : null; }, 15000);
+      document.querySelector('#segLevel [data-v="medium"]').click();
+      const n1 = await measured(/→/);
+      const m = K.photoOut.val && K.photoOut.val.blob ? K.photoOut.val.blob.size / size0 : 9;
+      await ok('fotoğraf Orta kalitede küçülüyor', n1 && m < 0.8, { n1, m });
+      K.setRatio('1:1');
+      await K.dropImage(media('overlay.png'));
+      await ok('fotoğrafın üstüne görsel eklendi', K.state.annos.length === 1 && K.state.annos[0].type === 'image');
+      document.querySelector('.abar [data-k="square"]').click();
+      const sq = K.state.annos[0];
+      await ok('görsel kare içinde, kırmızı çerçeveli', sq.shape === 'square' && sq.frame && sq.w === sq.h);
+      document.getElementById('btnText').click();
+      const te = document.getElementById('textEdit');
+      te.value = 'Merhaba İğde'; te.dispatchEvent(new Event('input')); te.dispatchEvent(new Event('blur'));
+      await ok('fotoğrafa yazı eklendi', te.hidden && K.state.annos.length === 2 && K.state.annos[1].text === 'Merhaba İğde');
+      document.querySelector('.abar [data-k="stroke#000000"]').click();
+      document.querySelector('.abar [data-k="box#ffd60a"]').click();
+      await ok('yazıya kenarlık ve arka plan', K.state.annos[1].stroke === '#000000' && K.state.annos[1].box === '#ffd60a');
+      document.querySelector('#segScale [data-v="50"]').click();
+      await measured(/^600×600/);
+      document.getElementById('btnSaveVersion').click();
+      await ok('fotoğraf yeni dosyaya kaydedildi', await until(() => toastHas(/Kaydedildi: foto_kesit\.jpg/), 15000));
+      const rp = await api.openPhoto(work('foto_kesit.jpg'));
+      const im = new Image();
+      if (rp.ok) { im.src = URL.createObjectURL(rp.blob); await im.decode().catch(() => {}); }
+      await ok('kaydedilen fotoğraf 600×600', im.naturalWidth === 600 && im.naturalHeight === 600, [im.naturalWidth, im.naturalHeight]);
+      document.getElementById('btnOverwrite').click();
+      await ok('fotoğraf orijinalin üstüne kaydedildi', await until(() => toastHas(/^\s*Kaydedildi \(/) && K.state.info.width === 600, 15000));
+      document.querySelector('#toastActions .toast-primary').click();
+      await until(() => toastHas(/Geri alındı/), 15000);
+      await ok('fotoğraf geri alındı', K.state.info.width === 1600 && (await invoke('fs_stat', { path: work('foto.jpg') })).size === size0);
+      const fs1 = async (n) => { const s = await invoke('fs_stat', { path: work(n) }); return s ? s.size : 0; };
+      const sc = await api.shrinkPhoto({ input: work('foto.jpg'), level: 'medium', copy: true });
+      await ok('sağ tıkla küçültme: kopya', sc.ok && /foto_kucuk\.jpg$/.test(sc.output) && (await fs1('foto_kucuk.jpg')) < size0 * 0.8 && (await fs1('foto.jpg')) === size0, sc);
+      const so = await api.shrinkPhoto({ input: work('foto_kucuk.jpg'), level: 'vlow' });
+      await ok('sağ tıkla küçültme: üstüne', so.ok && /foto_kucuk\.jpg$/.test(so.output) && so.size < sc.size && (await fs1('foto_kucuk.jpg')) === so.size, so);
+      const cp = await api.shrinkPhoto({ input: work('foto_kucuk.jpg'), format: 'png', copy: true });
+      const cb = await api.openPhoto(work('foto_kucuk.png'));
+      const sig = cb.ok ? [...new Uint8Array(await cb.blob.slice(0, 4).arrayBuffer())].join() : '';
+      await ok('sağ tıkla uzantı değiştirme: JPG → PNG', cp.ok && /foto_kucuk\.png$/.test(cp.output) && sig === '137,80,78,71' && (await fs1('foto_kucuk.jpg')) === so.size, cp);
+      const pi = await api.probe(media('land.mp4')), vi = work('kucult.mp4');
+      await invoke('fs_copy', { from: media('land.mp4'), to: vi });
+      const vs = await api.shrinkInPlace({ input: vi, info: pi.info, size: pi.size, level: 'low', copy: true });
+      await ok('sağ tıkla küçültme: video kopyası', vs.ok && (vs.unchanged || /kucult_kucuk\.mp4$/.test(vs.output)) && (await fs1('kucult.mp4')) === pi.size, vs);
+      await K.closeFile();
+      await ok('fotoğraf kapandı', !K.state.info && K.state.kind === 'video');
+    }
 
     // --- Klasik sağ tık menüsü (yalnızca Windows) ---
     if (api.isWindows) {
