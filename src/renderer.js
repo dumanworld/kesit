@@ -346,9 +346,11 @@
     el.optMute.checked = false;
   }
   // Yapıştırılan görsel geçici bir dosyadan açılır: üstüne kaydedilmez, yeni dosya Resimler'e (videoysa Videolar'a) gider
-  function setPasted(on) {
+  // Hareketli görsel hareketsiz kaydedildiği için onun da üstüne yazılmaz
+  function setPasted(on, animated = false) {
     state.pasted = !!on;
-    if (on && saveMode === 'overwrite') saveMode = 'version';
+    state.noOverwrite = !!on || animated;
+    if (state.noOverwrite && saveMode === 'overwrite') saveMode = 'version';
     renderSaveMode();
     $('btnSaveVersion').querySelector('small').textContent = !on ? 'Aynı klasöre, orijinal değişmez' : isPhoto() ? 'Resimler klasörüne' : 'Videolar klasörüne';
   }
@@ -382,7 +384,7 @@
     v.removeAttribute('src');
     v.load();
     setKind('photo');
-    setPasted(r.pasted);
+    setPasted(r.pasted, r.animated);
     photo.src = url;
     photo.hidden = false;
     // duration 1: fotoğraf tek parçalı 1 saniyelik video gibi durur; süreye bakan ortak kod (parçalar, Kaydet) değişmeden çalışır
@@ -838,7 +840,7 @@
     }
     const src = F.FORMAT[state.srcExt];
     // Üstüne yazmak için çıktı aynı biçimde kalmalı (ölçüm gelene kadar tahmin)
-    const over = !state.pasted && src === (res && res.format ? res.format : F.outFormat(src, state.level, false));
+    const over = !state.noOverwrite && src === (res && res.format ? res.format : F.outFormat(src, state.level, false));
     if (res && !over && saveMode === 'overwrite') { saveMode = 'version'; renderSaveMode(); }
     const d = F.dims(state.info, state.crop, state.resize);
     const size = !edits ? state.fileSize : res && res.blob ? res.blob.size : 0;
@@ -853,7 +855,7 @@
     $('btnCopy').title = 'Panoya kopyala (Ctrl Shift C)';
     $('btnSaveVersion').disabled = !edits;
     $('btnOverwrite').disabled = !edits || !over;
-    $('btnOverwrite').title = over || state.pasted ? '' : `${state.srcExt.slice(1).toUpperCase()} başka biçimde kaydedilecek, orijinalin üstüne yazılamaz`;
+    $('btnOverwrite').title = over || state.noOverwrite ? '' : `${state.srcExt.slice(1).toUpperCase()} başka biçimde kaydedilecek, orijinalin üstüne yazılamaz`;
     document.querySelectorAll('#segScale button').forEach((b) => { b.disabled = false; b.setAttribute('aria-checked', String(+b.dataset.v === state.resize)); });
     document.querySelectorAll('#segLevel button').forEach((b) => { b.disabled = false; b.setAttribute('aria-checked', String(b.dataset.v === state.level)); });
     const change = res && res.blob && !res.kept ? `${fmtBytes(state.fileSize)} → ${bytes}` : bytes;
@@ -879,7 +881,7 @@
     el.btnSaveAs.disabled = dur < 0.05;
     $('btnSaveMenu').disabled = dur < 0.05;
     $('btnSaveVersion').disabled = dur < 0.05 || !edits;
-    $('btnOverwrite').disabled = $('btnSaveVersion').disabled || state.pasted;
+    $('btnOverwrite').disabled = $('btnSaveVersion').disabled || state.noOverwrite;
     scheduleSample();
     const est = estimateSize();
     const busy = measuring();
@@ -2201,7 +2203,7 @@
     if (toClipboard || asVersion) overwrite = false;
     commitText();
     if (!state.info || state.exporting) return;
-    if (overwrite && state.pasted) overwrite = false; // geçici dosyanın üstüne yazılmaz: yerini sorar
+    if (overwrite && state.noOverwrite) overwrite = false; // yerini sorar
     if (isPhoto()) return savePhoto(toClipboard ? 'clipboard' : asVersion ? 'version' : overwrite ? 'overwrite' : 'saveas');
     if ((overwrite || asVersion) && !hasEdits()) { toast('Kaydedilecek değişiklik yok'); return; }
     if (outputDuration() < 0.05) { toast('Çıktıda kalacak bir bölüm yok, başlangıç ve bitişi kontrol et', 'error'); return; }
@@ -2782,7 +2784,7 @@
     { label: 'Dosya', items: [
       { label: 'Dosya aç…', keys: 'Ctrl O', run: openDialog },
       { label: 'Kaydet', keys: 'Ctrl S', run: () => doExport('version'), on: () => hasFile() && hasEdits() && outputDuration() >= 0.05 },
-      { label: 'Orijinalin üstüne kaydet', keys: 'Ctrl Alt S', run: () => doExport(true), on: () => hasFile() && !state.pasted && hasEdits() && outputDuration() >= 0.05 },
+      { label: 'Orijinalin üstüne kaydet', keys: 'Ctrl Alt S', run: () => doExport(true), on: () => hasFile() && !state.noOverwrite && hasEdits() && outputDuration() >= 0.05 },
       { label: 'Farklı kaydet…', keys: 'Ctrl Shift S', run: () => doExport(false), on: () => hasFile() && outputDuration() >= 0.05 },
       { label: 'Panoya kopyala', keys: 'Ctrl Shift C', run: copyToClipboard, on: () => hasFile() && outputDuration() >= 0.05 && estimateSize() <= CLIP_MAX },
       { video: true, label: 'Bu kareyi PNG olarak kaydet…', run: saveFrame, on: hasFile },

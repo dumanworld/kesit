@@ -441,7 +441,7 @@ async fn clipboard_copy_file(path: String) -> Result<(), String> {
 }
 
 /// Panoya "dosya" olarak kopyalanmış yollar (Gezgin'de Ctrl+C); yoksa boş liste.
-#[tauri::command]
+#[tauri::command(async)] // pano meşgulse beklerken arayüz donmasın
 fn clipboard_files() -> Vec<String> {
     #[cfg(windows)]
     {

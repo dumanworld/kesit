@@ -319,6 +319,27 @@
       api.clipboardFiles = realFiles;
     }
 
+    // --- Hareketli PNG: hareketsiz kaydedileceği için üstüne yazılamaz ---
+    {
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      c.getContext('2d').fillRect(0, 0, 40, 40);
+      const b = Uint8Array.from(atob(c.toDataURL('image/png').split(',')[1]), (x) => x.charCodeAt(0));
+      // IHDR'den hemen sonra (33. bayt) acTL parçası; CRC'si hesaplanır
+      const body = [0x61, 0x63, 0x54, 0x4c, 0, 0, 0, 1, 0, 0, 0, 0];
+      let crc = ~0;
+      for (const x of body) { crc ^= x; for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0); }
+      crc = ~crc >>> 0;
+      const apng = [...b.slice(0, 33), 0, 0, 0, 8, ...body, crc >>> 24, (crc >>> 16) & 255, (crc >>> 8) & 255, crc & 255, ...b.slice(33)];
+      await invoke('fs_write_base64', { path: work('hareketli.png'), data: btoa(String.fromCharCode(...apng)) });
+      await K.openFile(work('hareketli.png'));
+      K.setRatio('16:9');
+      await until(() => K.photoOut.val, 5000);
+      await ok('hareketli PNG üstüne kaydedilemiyor', K.state.info && K.state.noOverwrite && !K.state.pasted && !document.getElementById('btnSaveVersion').disabled && document.getElementById('btnOverwrite').disabled);
+      const p = K.closeFile();
+      if (await until(askOpen, 500)) document.getElementById('askDiscard').click();
+      await p;
+    }
+
     // --- Fotoğraf: aç, kırp, görsel ekle, küçült, kaydet, üstüne kaydet, geri al ---
     {
       const c = document.createElement('canvas'); c.width = 1600; c.height = 1200;

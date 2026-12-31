@@ -441,7 +441,9 @@
     try {
       const st = await invoke('fs_stat', { path: file });
       if (!st) throw new Error('Dosya bulunamadı; taşınmış ya da silinmiş olabilir.');
-      return { ok: true, file, name: P.basename(file), blob: await readBlob(file), pasted: !!(await pasteDir(file)) };
+      const blob = await readBlob(file);
+      const animated = window.KesitPhoto.isAnimated(new Uint8Array(await blob.arrayBuffer()));
+      return { ok: true, file, name: P.basename(file), blob, animated, pasted: !!(await pasteDir(file)) };
     } catch (e) {
       return { ok: false, error: photoError(e) };
     }
