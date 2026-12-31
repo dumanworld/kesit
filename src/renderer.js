@@ -820,7 +820,7 @@
   }
   function photoResult() {
     const key = photoKey();
-    if (photoOut.key === key && photoOut.promise) return photoOut.promise;
+    if (photoOut.key === key && photoOut.promise && !(photoOut.val && photoOut.val.failed)) return photoOut.promise;
     clearTimeout(photoOut.timer);
     Object.assign(photoOut, { key, val: null });
     const p = photoOut.promise = encodePhoto();
@@ -845,7 +845,7 @@
     const d = F.dims(state.info, state.crop, state.resize);
     const size = !edits ? state.fileSize : res && res.blob ? res.blob.size : 0;
     const busy = edits && !res;
-    const bytes = busy ? 'boyut hesaplanıyor…' : size ? fmtBytes(size) : '';
+    const bytes = busy ? 'boyut hesaplanıyor…' : res && res.failed ? 'boyut hesaplanamadı' : size ? fmtBytes(size) : '';
     el.sumSize.textContent = `${d.w}×${d.h}`;
     $('sumBytes').textContent = bytes;
     $('sumState').textContent = ''; el.sumFlags.textContent = '';

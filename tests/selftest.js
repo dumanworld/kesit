@@ -355,6 +355,15 @@
       const n1 = await measured(/→/);
       const m = K.photoOut.val && K.photoOut.val.blob ? K.photoOut.val.blob.size / size0 : 9;
       await ok('fotoğraf Orta kalitede küçülüyor', n1 && m < 0.8, { n1, m });
+      const realEncode = window.KesitPhoto.encode;
+      window.KesitPhoto.encode = async () => { throw new Error('deneme'); };
+      document.querySelector('#segLevel [data-v="low"]').click();
+      await ok('kodlama olmazsa boyut boş kalmıyor', await until(() => /hesaplanamadı/.test(document.getElementById('sumBytes').textContent), 5000));
+      window.KesitPhoto.encode = realEncode;
+      document.getElementById('btnCopy').click();
+      await ok('kodlama bir kez olmadıysa kaydederken yeniden deneniyor', await until(() => toastHas(/Panoya kopyalandı/), 15000));
+      document.querySelector('#segLevel [data-v="medium"]').click();
+      await measured(/→/);
       K.setRatio('1:1');
       await K.dropImage(media('overlay.png'));
       await ok('fotoğrafın üstüne görsel eklendi', K.state.annos.length === 1 && K.state.annos[0].type === 'image');
